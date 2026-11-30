@@ -20702,7 +20702,7 @@ const gsCanList = () => typeof ME !== 'undefined' && !!ME && !!ME.canKarList;
 function gsOptField(k, label, ph, w, list) {
   const o = GS_OPT[k];
   return `<div style="flex:${w} 1 0;min-width:0"><label>${label}</label><div class="gs-kar">
-    <input type="text" id="gsH_${k}" value="${escapeHtml(_gs.head[k])}" placeholder="${ph}" list="${list}" autocomplete="off" oninput="gsHead('${k}',this.value)">` + (gsCanList() ? `
+    <span class="gs-in" id="gsW_${k}"><input type="text" id="gsH_${k}" value="${escapeHtml(_gs.head[k])}" placeholder="${ph}" list="${list}" autocomplete="off" oninput="gsHead('${k}',this.value)"><b class="gs-miss-ic" title="Required">!</b></span>` + (gsCanList() ? `
     <button type="button" class="gs-kbtn" onclick="gsOptAdd('${k}')" title="Add a new ${o.what} to the list">＋</button>
     <button type="button" class="gs-kbtn del" onclick="gsOptRemove('${k}')" title="Remove the selected ${o.what} from the list">🗑</button>` : '') + `</div></div>`;
 }
@@ -20746,7 +20746,18 @@ async function gsOptRemove(k) {
   gsSetOpt(k, '');
   showToast(`🗑 ${cur} removed from the ${o.title} list`, 'success');
 }
-function gsHead(k, v) { _gs.head[k] = v; }
+function gsHead(k, v) { _gs.head[k] = v; gsMarkOff(k, v); }
+// Kariger Name / Product Name / Line Man zaroori (30 Nov 2026) — Send par jo khaali / list se bahar ho
+// uske box par laal border + laal ❗; kuch bharte hi hat jaata hai
+function gsMarkMiss(keys) {
+  ['kariger', 'product', 'lineman'].forEach(k => {
+    const w = document.getElementById('gsW_' + k); if (w) w.classList.toggle('gs-miss', keys.includes(k));
+  });
+}
+function gsMarkOff(k, v) {
+  if (!String(v || '').trim()) return;
+  const w = document.getElementById('gsW_' + k); if (w) w.classList.remove('gs-miss');
+}
 // AMOUNT = NO OF PCS x KARIGER RATE — apne aap, haath se nahi bharte (22 Oct 2026)
 const gsAmt = (pcs, rate) => { const p = rlNum(pcs), r = rlNum(rate); return String(pcs).trim() && p && r ? Math.round(p * r * 100) / 100 : ''; };
 function gsPaintAmts(i) {
@@ -20874,6 +20885,7 @@ let GS_PRODUCTS = GS_PROD_BASE.slice(), GS_LINEMEN = GS_LINE_BASE.slice();
 // "NAAM-123" likha to 123 Card No, warna Card No khaali (pehle purane kariger ka card chipka reh jaata tha).
 function gsPickKariger(v) {
   _gs.head.kariger = v;
+  gsMarkOff('kariger', v);
   const s = String(v).trim(), k = GS_KARIGERS.find(x => x.label === s), m = !k && s.match(/-\s*(\d+)\s*$/);
   _gs.head.card = k ? k.card : (m ? m[1] : '');
   const c = document.getElementById('gsH_card'); if (c) c.value = _gs.head.card;
@@ -20918,10 +20930,10 @@ function gsRender() {
           <div class="rl-cs-list" id="gsCsList"></div>
         </div></div>
       <div style="flex:240 1 0;min-width:0"><label>Kariger Name * <span id="gsKarHint" class="gs-hint">${escapeHtml(gsKarHint(H.kariger))}</span></label>
-        <div class="gs-kar"><input type="text" id="gsH_kariger" value="${escapeHtml(H.kariger)}" placeholder="🔍 Select or type kariger" list="gsKarList" autocomplete="off" oninput="gsPickKariger(this.value)">${gsCanList() ? `
+        <div class="gs-kar"><span class="gs-in" id="gsW_kariger"><input type="text" id="gsH_kariger" value="${escapeHtml(H.kariger)}" placeholder="🔍 Select or type kariger" list="gsKarList" autocomplete="off" oninput="gsPickKariger(this.value)"><b class="gs-miss-ic" title="Required">!</b></span>${gsCanList() ? `
           <button type="button" class="gs-kbtn" onclick="gsKarAdd()" title="Add a new kariger to the list">＋</button>
           <button type="button" class="gs-kbtn del" onclick="gsKarRemove()" title="Remove the selected kariger from the list">🗑</button>` : ''}</div></div>${inp('buyer', 'Buyer Name', 'Buyer', 115)}${inp('style', 'Style', 'Style', 130)}
-      ${inp('color', 'Color', 'Color', 85)}${inp('size', 'Size', 'Size', 70)}${gsOptField('product', 'Product Name', '🔍 Select product', 225, 'gsProdList')}${gsOptField('lineman', 'Line Man', '🔍 Select line', 215, 'gsLineList')}
+      ${inp('color', 'Color', 'Color', 85)}${inp('size', 'Size', 'Size', 70)}${gsOptField('product', 'Product Name *', '🔍 Select product', 225, 'gsProdList')}${gsOptField('lineman', 'Line Man *', '🔍 Select line', 215, 'gsLineList')}
       ${dl('gsKarList', GS_KARIGERS.map(k => k.label))}${dl('gsProdList', GS_PRODUCTS)}${dl('gsLineList', GS_LINEMEN)}
       </div>
     </div>
@@ -20931,6 +20943,11 @@ function gsRender() {
       .gs-fields input[type=text]{height:38px;box-sizing:border-box}
       .gs-hint{font-size:10px;font-weight:600;color:#94a3b8;text-transform:none;letter-spacing:0}
       .gs-kar{display:flex;gap:3px} .gs-kar input{flex:1;min-width:0;width:100%}
+      .gs-in{position:relative;display:block;flex:1;min-width:0}
+      .gs-miss-ic{display:none;position:absolute;right:8px;top:50%;transform:translateY(-50%);width:18px;height:18px;border-radius:50%;
+        background:#ef4444;color:#fff;font-size:12px;font-weight:800;line-height:18px;text-align:center;pointer-events:none;font-style:normal}
+      .gs-in.gs-miss input{border-color:#ef4444 !important;box-shadow:0 0 0 3px rgba(239,68,68,.15);padding-right:32px}
+      .gs-in.gs-miss .gs-miss-ic{display:block}
       .gs-kbtn{height:38px;width:28px;flex-shrink:0;border:1.5px solid #bfdbfe;border-radius:9px;background:#fff;cursor:pointer;color:#2563eb;font-size:15px;font-weight:800;font-family:inherit;padding:0}
       .gs-kbtn:hover{background:#eff6ff;border-color:#2563eb} .gs-kbtn.del{color:#dc2626;border-color:#fecaca;font-size:13px} .gs-kbtn.del:hover{background:#fef2f2;border-color:#dc2626}
       @media (max-width:1100px){ .gs-fields{flex-wrap:wrap} .gs-fields > div{flex-basis:170px !important} }
@@ -21051,12 +21068,27 @@ function gsFreezeHead() {
 }
 async function gsSend() {
   const H = _gs.head;
-  const gsBad = (id, msg) => { showToast(msg, 'error'); const e = document.getElementById(id); if (e) e.focus(); };
-  if (!String(H.kariger || '').trim()) return gsBad('gsH_kariger', 'Select or type the Kariger Name first');
+  // Kariger Name, Product Name, Line Man — teeno zaroori (30 Nov 2026). Jo khaali ho (ya Product / Line Man
+  // list se bahar ho) uspe laal border + ❗, aur kuch nahi bhejte.
+  const empty = [], notInList = [];
+  if (!String(H.kariger || '').trim()) empty.push('kariger');
+  if (!String(H.product || '').trim()) empty.push('product');
+  else if (!GS_PRODUCTS.includes(String(H.product).trim())) notInList.push('product');
+  if (!String(H.lineman || '').trim()) empty.push('lineman');
+  else if (!GS_LINEMEN.includes(String(H.lineman).trim())) notInList.push('lineman');
+  const bad = ['kariger', 'product', 'lineman'].filter(k => empty.includes(k) || notInList.includes(k));
+  gsMarkMiss(bad);
+  if (bad.length) {
+    const NAME = { kariger: 'Kariger Name', product: 'Product Name', lineman: 'Line Man' };
+    const msg = [];
+    if (empty.length) msg.push('Please select ' + empty.map(k => NAME[k]).join(', '));
+    if (notInList.length) msg.push('Pick ' + notInList.map(k => NAME[k]).join(' and ') + ' from the list');
+    showToast(msg.join(' · '), 'error', 5000);
+    const e = document.getElementById('gsH_' + bad[0]); if (e) e.focus();
+    return;
+  }
   // List ke bahar ka naam bhi chalta hai (haath se likha) — sheet me baaki naamon jaisa CAPITAL me, faltu space hata kar
   H.kariger = String(H.kariger).trim().replace(/\s+/g, ' ').toUpperCase();
-  if (String(H.product || '').trim() && !GS_PRODUCTS.includes(String(H.product).trim())) return gsBad('gsH_product', 'Select the Product Name from the list');
-  if (String(H.lineman || '').trim() && !GS_LINEMEN.includes(String(H.lineman).trim())) return gsBad('gsH_lineman', 'Select the Line Man from the list');
   let no = 0;
   const ops = _gs.ops.filter(o => String(o.op || '').trim()).map(o => ({ no: ++no, op: o.op, rate: o.rate,
     cells: _gs.dates.map((d, j) => { const pcs = (o.cells[j] || {}).pcs || ''; return { date: d, pcs, amount: gsAmt(pcs, o.rate) }; }) }));

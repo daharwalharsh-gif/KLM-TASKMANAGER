@@ -6710,6 +6710,9 @@ app.post('/api/ratelist/gsheet', requireAuth, requireRateListEdit, async (req, r
   try {
     const p = req.body || {};
     if (!String((p.head || {}).kariger || '').trim()) return res.status(400).json({ error: 'Kariger Name is required' });
+    // Product Name aur Line Man bhi zaroori (30 Nov 2026)
+    if (!String((p.head || {}).product || '').trim()) return res.status(400).json({ error: 'Product Name is required' });
+    if (!String((p.head || {}).lineman || '').trim()) return res.status(400).json({ error: 'Line Man is required' });
     if (!Array.isArray(p.ops) || p.ops.length > 300) return res.status(400).json({ error: 'Invalid operations' });
     const [me] = await db.query('SELECT name FROM users WHERE id=? LIMIT 1', [req.session.userId]);
     const savedOn = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 16).replace('T', ' ');
