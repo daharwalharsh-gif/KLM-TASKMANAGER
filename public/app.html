@@ -20611,7 +20611,7 @@ const GS_BLANK_OPS = 0;          // cost sheet load ke baad koi faltu khaali row
 const gsBlankOp = () => ({ op: '', rate: '', cells: _gs.dates.map(() => ({ pcs: '', amount: '' })) });
 function gsReset() {
   Object.keys(_gs.head).forEach(k => { _gs.head[k] = ''; });
-  _gs.dates = ['', '', '', '', '', '']; _gs.sent = 0;
+  _gs.dates = ['', '', '', '', '', '']; _gs.sent = 0; _gs.karLock = false;
   _gs.ops = Array.from({ length: 12 }, gsBlankOp);
 }
 function gsOpen() {
@@ -20883,13 +20883,28 @@ const GS_LINE_BASE = ['SHAHZAD LINE', 'SHADAB LINE', 'VAHID LINE', 'SANTOSH LINE
 let GS_PRODUCTS = GS_PROD_BASE.slice(), GS_LINEMEN = GS_LINE_BASE.slice();
 // Kariger chunte hi Card No apne aap. List me naam na ho to haath se bhi likh sakte hain (Harsh, 19 Nov 2026):
 // "NAAM-123" likha to 123 Card No, warna Card No khaali (pehle purane kariger ka card chipka reh jaata tha).
-function gsPickKariger(v) {
+function gsPickKariger(v, e) {
   _gs.head.kariger = v;
   gsMarkOff('kariger', v);
   const s = String(v).trim(), k = GS_KARIGERS.find(x => x.label === s), m = !k && s.match(/-\s*(\d+)\s*$/);
   _gs.head.card = k ? k.card : (m ? m[1] : '');
   const c = document.getElementById('gsH_card'); if (c) c.value = _gs.head.card;
   const h = document.getElementById('gsKarHint'); if (h) h.textContent = gsKarHint(s);
+  // Dropdown se chuna naam pakka (30 Nov 2026): Backspace / likhne se nahi badalta (HARSH-23 -> HARSH-2 nahi).
+  // Badalna ho to box ka ✕ (naam hatata hai, list phir khulti hai). Haath se likha naam pehle jaisa khula rehta hai.
+  const fromList = !e || !e.inputType || e.inputType === 'insertReplacementText';
+  gsKarLockSet(!!k && fromList);
+}
+function gsKarLockSet(on) {
+  _gs.karLock = !!on;
+  const i = document.getElementById('gsH_kariger'), w = document.getElementById('gsW_kariger');
+  if (i) { i.readOnly = !!on; i.title = on ? i.value : ''; }
+  if (w) w.classList.toggle('gs-lock', !!on);
+}
+function gsKarUnlock() {
+  gsSetKariger('');
+  const i = document.getElementById('gsH_kariger'); if (!i) return;
+  i.focus(); try { if (i.showPicker) i.showPicker(); } catch (e) {}
 }
 function gsKarHint(s) {
   s = String(s || '').trim();
@@ -20930,7 +20945,7 @@ function gsRender() {
           <div class="rl-cs-list" id="gsCsList"></div>
         </div></div>
       <div style="flex:240 1 0;min-width:0"><label>Kariger Name * <span id="gsKarHint" class="gs-hint">${escapeHtml(gsKarHint(H.kariger))}</span></label>
-        <div class="gs-kar"><span class="gs-in" id="gsW_kariger"><input type="text" id="gsH_kariger" value="${escapeHtml(H.kariger)}" placeholder="🔍 Select or type kariger" list="gsKarList" autocomplete="off" oninput="gsPickKariger(this.value)"><b class="gs-miss-ic" title="Required">!</b></span>${gsCanList() ? `
+        <div class="gs-kar"><span class="gs-in${_gs.karLock && H.kariger ? ' gs-lock' : ''}" id="gsW_kariger"><input type="text" id="gsH_kariger" value="${escapeHtml(H.kariger)}" placeholder="🔍 Select or type kariger" list="gsKarList" autocomplete="off" oninput="gsPickKariger(this.value, event)"${_gs.karLock && H.kariger ? ` readonly title="${escapeHtml(H.kariger)}"` : ''}><b class="gs-miss-ic" title="Required">!</b><button type="button" class="gs-kar-x" onmousedown="event.preventDefault()" onclick="gsKarUnlock()" title="Change kariger">✕</button></span>${gsCanList() ? `
           <button type="button" class="gs-kbtn" onclick="gsKarAdd()" title="Add a new kariger to the list">＋</button>
           <button type="button" class="gs-kbtn del" onclick="gsKarRemove()" title="Remove the selected kariger from the list">🗑</button>` : ''}</div></div>${inp('buyer', 'Buyer Name', 'Buyer', 115)}${inp('style', 'Style', 'Style', 130)}
       ${inp('color', 'Color', 'Color', 85)}${inp('size', 'Size', 'Size', 70)}${gsOptField('product', 'Product Name *', '🔍 Select product', 225, 'gsProdList')}${gsOptField('lineman', 'Line Man *', '🔍 Select line', 215, 'gsLineList')}
@@ -20948,6 +20963,12 @@ function gsRender() {
         background:#ef4444;color:#fff;font-size:12px;font-weight:800;line-height:18px;text-align:center;pointer-events:none;font-style:normal}
       .gs-in.gs-miss input{border-color:#ef4444 !important;box-shadow:0 0 0 3px rgba(239,68,68,.15);padding-right:32px}
       .gs-in.gs-miss .gs-miss-ic{display:block}
+      .gs-kar-x{display:none;position:absolute;right:5px;top:50%;transform:translateY(-50%);width:18px;height:18px;border:0;border-radius:50%;
+        background:#e2e8f0;color:#475569;font-size:10px;font-weight:800;line-height:18px;text-align:center;cursor:pointer;padding:0;font-family:inherit}
+      .gs-kar-x:hover{background:#fee2e2;color:#dc2626}
+      .gs-in.gs-lock .gs-kar-x{display:block}
+      .gs-in.gs-lock input{background:#f8fafc;padding-right:27px;cursor:default;caret-color:transparent}
+      .gs-in.gs-lock input::-webkit-calendar-picker-indicator{display:none !important}
       .gs-kbtn{height:38px;width:28px;flex-shrink:0;border:1.5px solid #bfdbfe;border-radius:9px;background:#fff;cursor:pointer;color:#2563eb;font-size:15px;font-weight:800;font-family:inherit;padding:0}
       .gs-kbtn:hover{background:#eff6ff;border-color:#2563eb} .gs-kbtn.del{color:#dc2626;border-color:#fecaca;font-size:13px} .gs-kbtn.del:hover{background:#fef2f2;border-color:#dc2626}
       @media (max-width:1100px){ .gs-fields{flex-wrap:wrap} .gs-fields > div{flex-basis:170px !important} }
