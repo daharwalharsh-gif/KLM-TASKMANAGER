@@ -17874,16 +17874,43 @@ async function otodRefreshQuiet(src) {
   _otodQuiet[src] = true;
   try {
     const r = await api('/api/otod?src=' + src);
-    if (r && !r.error && Array.isArray(r.rows)) {
+    // Filter / month / detail popup khula ho to abhi kuch nahi badlte — agli baar (30 s baad) dobara
+    if (r && !r.error && Array.isArray(r.rows) && !(_otodSrc === src && otodUiBusy())) {
       const changed = JSON.stringify(r.rows) !== JSON.stringify(_otodCache[src]);
       _otodCache[src] = r.rows;
       _otodFetchedAt[src] = Date.now();
-      // Wahi report abhi bhi khuli ho tabhi dobara draw karo
-      if (changed && _otodSrc === src && document.getElementById('otodContent')) renderOtod();
+      // Wahi report abhi bhi khuli ho tabhi dobara draw karo (table ka scroll waisa hi)
+      if (changed && _otodSrc === src && document.getElementById('otodContent')) otodRenderKeepScroll();
     }
   } catch (e) { /* chup-chaap — purana data waise hi dikhta rahega */ }
   _otodQuiet[src] = false;
 }
+function otodUiBusy() {
+  if (document.getElementById('otodMonthPop') || document.getElementById('otodFilterPop')) return true;
+  const m = document.getElementById('otodDetailModal');
+  return !!(m && m.classList.contains('open'));
+}
+function otodRenderKeepScroll() {
+  const s = document.querySelector('#otodContent .otod-scroll');
+  const top = s ? s.scrollTop : 0, left = s ? s.scrollLeft : 0;
+  renderOtod();
+  const n = document.querySelector('#otodContent .otod-scroll');
+  if (n) { n.scrollTop = top; n.scrollLeft = left; }
+}
+// Report khuli rahe to naya data apne aap aata rahe (1 Dec 2026) — pehle sirf tab dobara kholne ya
+// Refresh dabane par aata tha. Har 30 s dekhte hain: report screen par dikh rahi ho, browser tab
+// khula ho aur data 2 minute se purana ho to chupchaap naya le aate hain.
+function otodAutoTick() {
+  if (document.hidden || _otodLoading) return;
+  const c = document.getElementById('otodContent');
+  if (!c || c.offsetParent === null || !_otodCache[_otodSrc]) return;
+  // MIS me koi aur tab chuna ho (purani table neeche reh jaati hai) to nahi
+  if (!['otod', 'otodinv', 'otodsamp'].includes(misType)) return;
+  if (Date.now() - (_otodFetchedAt[_otodSrc] || 0) < OTOD_STALE_MS) return;
+  otodRefreshQuiet(_otodSrc);
+}
+setInterval(otodAutoTick, 30000);
+document.addEventListener('visibilitychange', otodAutoTick);
 
 // Sirf date/month filter (tab chhod kar) — percentage dono ko milakar banta hai
 function otodDateFiltered() {

@@ -4858,7 +4858,8 @@ function otodSources() {
   return {
     merchant: {
       label: 'O to D Report',
-      sheetId: PROD_SHEET_ID, tab: PROD_TAB, headerRow: PROD_HEADER_ROW, range: 'A:DZ'
+      // autoHead: heading row sheet se khud dhoondho (1 Dec 2026 — upar nayi row judi to heading 6 se 7 ho gayi thi)
+      sheetId: PROD_SHEET_ID, tab: PROD_TAB, headerRow: PROD_HEADER_ROW, range: 'A:DZ', autoHead: true
     },
     invincible: {
       label: 'Invincible O to D Offline',
@@ -4880,6 +4881,29 @@ function otodSources() {
 // mana kar deta hai. Ab thoda ruk kar dobara koshish hoti hai, aur phir bhi na mile
 // to is report ka pichhla sahi jawab dikhate hain (error ki jagah).
 const _otodLastGood = new Map();   // src -> pichhla sahi jawab
+// Harsh (1 Dec 2026): "reports me data proper nahi aa rha" — O to D Merchant sheet (FMS3) me sabse upar
+// nayi row (STEP 1, STEP 2 …) judi, to heading row 6 se 7 aur step ke naam row 2 se 3 par khisak gaye.
+// Report row 6 ko heading maan rahi thi: heading wali row khud ek order ban kar aa rahi thi aur
+// naam se column dhoondhna fail ho raha tha. Ab heading row khud dhoondhte hain — pehli 15 rows me
+// jahan "Planned" aur "Actual" heading kam se kam 2-2 baar hon. Na mile to config wali row.
+function otodHeadRow(raw, fallback) {
+  for (let r = 0; r < Math.min(raw.length, 15); r++) {
+    let p = 0, a = 0;
+    for (const v of raw[r] || []) {
+      const s = String(v || '').trim();
+      if (/^planned$/i.test(s)) p++; else if (/^actual$/i.test(s)) a++;
+    }
+    if (p >= 2 && a >= 2) return r + 1;
+  }
+  return fallback;
+}
+// Step ke naam wali row — heading ke upar, column A me "What". Na mile to row 2 (pehle jaisa).
+function otodNameRow(raw, headerRow) {
+  for (let r = 0; r < headerRow - 1; r++) {
+    if (/^what$/i.test(String((raw[r] || [])[0] || '').trim())) return raw[r] || [];
+  }
+  return raw[1] || [];
+}
 app.get('/api/otod', requireAuth, requireOtodView, async (req, res) => {
   const SRC = otodSources();
   const src = SRC[String(req.query.src || 'merchant')] ? String(req.query.src || 'merchant') : 'merchant';
@@ -4888,7 +4912,8 @@ app.get('/api/otod', requireAuth, requireOtodView, async (req, res) => {
     const sheetsApi = await getSheetsClient(['https://www.googleapis.com/auth/spreadsheets.readonly']);
     const r = await sheetsValuesGetRetry(sheetsApi, cfg.sheetId, `${cfg.tab}!${cfg.range}`);
     const raw = r.data.values || [];
-    const all = raw.slice(cfg.headerRow);
+    const headerRow = cfg.autoHead ? otodHeadRow(raw, cfg.headerRow) : cfg.headerRow;
+    const all = raw.slice(headerRow);
 
     // Invincible sheet me column ginti se nahi, NAAM se dhoondhte hain.
     // Harsh (24 Sep 2026): "sheets wali proper data nahi aa rahi". Sheet me
@@ -4939,7 +4964,7 @@ app.get('/api/otod', requireAuth, requireOtodView, async (req, res) => {
     // na mile to aaj ki jagah (DC).
     let merPlan = 102, merAct = 103, merVal = 96, merProd = 106;
     if (src === 'merchant') {
-      const nameRow = raw[1] || [], head = raw[cfg.headerRow - 1] || [];
+      const nameRow = otodNameRow(raw, headerRow), head = raw[headerRow - 1] || [];
       const H = c => String(head[c] || '').trim().toLowerCase();
       const N = c => String(nameRow[c] || '').trim();
       const width = Math.max(nameRow.length, head.length);
@@ -4967,7 +4992,12 @@ app.get('/api/otod', requireAuth, requireOtodView, async (req, res) => {
     const piKey = v => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (src === 'merchant') {
       const pms = [PCR_SOURCES.pmsgarments, PCR_SOURCES.pmsboxing];
-      const got = await Promise.all(pms.map(p => sheetsValuesGetRetry(sheetsApi, p.id, `${p.tab}!A:J`)));
+      // NEW PMS (All PMS Level 2 KLM) bhi saath me — naye orders sirf wahin hain (1 Dec 2026). Wo na padh
+      // paaye to report fir bhi chale (bas un orders ki Quantity khaali).
+      const [got, np] = await Promise.all([
+        Promise.all(pms.map(p => sheetsValuesGetRetry(sheetsApi, p.id, `${p.tab}!A:J`))),
+        sheetsValuesGetRetry(sheetsApi, PPC_SHEETS.newpms.id, `${PPC_TAB}!A:L`).catch(e => { console.error('O to D NEW PMS qty:', e.message); return null; })
+      ]);
       got.forEach((g, i) => {
         const vals = g.data.values || [];
         const head = vals[pms[i].headerRow - 1] || [];
@@ -4983,10 +5013,29 @@ app.get('/api/otod', requireAuth, requireOtodView, async (req, res) => {
           pmsQty.set(k, (pmsQty.get(k) || 0) + q);
         }
       });
+      // Purani PMS me jo PI nahi mila, uski Quantity NEW PMS se (heading row 7: F Quantity, K PI NUMBER).
+      // Jo PI purani PMS me hai uski Quantity pehle jaisi hi rehti hai.
+      if (np) {
+        const vals = np.data.values || [];
+        const head = vals[PPC_HEADER_ROW - 1] || [];
+        const H = c => String(head[c] || '').trim().toLowerCase().replace(/\s+/g, ' ');
+        let qc = [...Array(head.length).keys()].find(c => H(c) === 'quantity');
+        let pc = [...Array(head.length).keys()].find(c => H(c) === 'pi number');
+        if (qc === undefined) qc = 5;    // F
+        if (pc === undefined) pc = 10;   // K
+        const npQty = new Map();
+        for (const row of vals.slice(PPC_HEADER_ROW)) {
+          const k = piKey(row[pc]);
+          const q = Number(String(row[qc] || '').replace(/,/g, '').trim());
+          if (!k || !Number.isFinite(q)) continue;
+          npQty.set(k, (npQty.get(k) || 0) + q);
+        }
+        for (const [k, q] of npQty) if (!pmsQty.has(k)) pmsQty.set(k, q);
+      }
     }
 
     const rows = [];
-    let sheetRow = cfg.headerRow;          // sheet ki asli row number (detail popup ke liye)
+    let sheetRow = headerRow;              // sheet ki asli row number (detail popup ke liye)
     for (const row of all) {
       sheetRow++;
       if (src === 'invincible') {
@@ -5102,13 +5151,16 @@ app.get('/api/otod/detail', requireAuth, requireOtodView, async (req, res) => {
     const src = SRC[String(req.query.src || '')] ? String(req.query.src) : 'merchant';
     const cfg = SRC[src];
     const rowNo = parseInt(req.query.row, 10);
-    if (!(rowNo > cfg.headerRow)) return res.status(400).json({ error: 'Row number galat hai' });
+    if (!(rowNo > (cfg.autoHead ? 1 : cfg.headerRow))) return res.status(400).json({ error: 'Row number galat hai' });
     const sheetsApi = await getSheetsClient(['https://www.googleapis.com/auth/spreadsheets.readonly']);
     const [top, one] = await Promise.all([
-      sheetsValuesGetRetry(sheetsApi, cfg.sheetId, `${cfg.tab}!A1:DZ${cfg.headerRow}`),
+      sheetsValuesGetRetry(sheetsApi, cfg.sheetId, `${cfg.tab}!A1:DZ${cfg.autoHead ? 15 : cfg.headerRow}`),
       sheetsValuesGetRetry(sheetsApi, cfg.sheetId, `${cfg.tab}!A${rowNo}:DZ${rowNo}`)
     ]);
-    const head = (top.data.values || [])[cfg.headerRow - 1] || [];
+    // Merchant: heading row list jaisi hi khud dhoondho (1 Dec 2026)
+    const headerRow = cfg.autoHead ? otodHeadRow(top.data.values || [], cfg.headerRow) : cfg.headerRow;
+    if (rowNo <= headerRow) return res.status(400).json({ error: 'Row number galat hai' });
+    const head = (top.data.values || [])[headerRow - 1] || [];
     const row = (one.data.values || [])[0] || [];
     // List aur click ke beech kisi ne sheet badal di ho to galat order na dikhe
     const keyCol = src === 'merchant' ? 6 : 1;
