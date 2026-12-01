@@ -3017,6 +3017,8 @@ tbody tr:last-child td{border-bottom:none;}
       .vd-flt select,.vd-flt input{width:100%;padding:6px 8px;border:1.5px solid #bfdbfe;border-radius:9px;font-size:12.5px;font-family:inherit;color:#1e3a8a;background:#fff;outline:none}
       .vd-flt select:focus,.vd-flt input:focus{border-color:#2563eb}
       .vd-flt .src{margin-top:auto;font-size:10.5px;color:#94a3b8;line-height:1.45}
+      /* PPC (TAT vs Actual) me 3 line filter aur jude — patti thodi ghani taaki Clear filters bina scroll dikhe */
+      #pbFilters{gap:6px} #pbFilters select,#pbFilters input{padding-top:5px;padding-bottom:5px} #pbFilters label{margin-bottom:2px}
       .vd-cv{display:grid;grid-template-rows:auto minmax(0,1fr) minmax(0,1.2fr);gap:10px;min-width:0;min-height:0}
       .vd-kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
       .vd-k{--a:#2563eb;--as:37,99,235;--tint:#eff6ff;text-align:left;cursor:pointer;font-family:inherit;min-width:0;
@@ -19072,7 +19074,7 @@ const _pdPill = st => `<span class="pd-pill ${st === 'RED' ? 'pd-red' : st === '
 // Badi screen (1100×600+) par page scroll nahi hota; chhoti par panel ek ke neeche ek.
 // Hisaab browser me, server ke orders se — filter lagte hi turant (server jaisa hi formula).
 // ══════════════════════════════════════════════════════
-const _pb = { per: 'total', step: '', st: 'all', q: '', f: { buyer: '', merchant: '', type: '', ost: '' },
+const _pb = { per: 'total', step: '', st: 'all', q: '', f: { buyer: '', merchant: '', type: '', ost: '', cut: '', stk: '', stl: '' },
   sort: null, more: false, focus: '', det: {}, rowDet: {}, meta: null, info: null, charts: {}, fitT: 0, pop: 0 };
 const PB_PER = [['total', 'Total'], ['daily', 'Daily'], ['weekly', 'Weekly'], ['monthly', 'Monthly']];
 const PB_TAT = { ontime: ['On time', '#16a34a'], late: ['Done late', '#f59e0b'], overdue: ['Overdue', '#dc2626'], due: ['Not due yet', '#93c5fd'] };
@@ -19082,12 +19084,16 @@ const PB_LIMIT = 300;
 const pbU = v => String(v || '').trim().toUpperCase();
 const pbShort = (s, n) => { s = String(s || ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 const pbMan = () => !!(_ppcDash && _ppcDash.basis === 'manual');
+// Line wale filter (AD / AT / BL) — bada-chhota akshar / faltu space ek jaisa; khaali = (NOT SET)
+const pbLn = v => pbU(v).replace(/\s+/g, ' ') || '(NOT SET)';
+const PB_LINES = [['cut', 'Cutting line', o => o.cutLine], ['stk', 'Sticker / Print', o => o.stkLine], ['stl', 'Stitching line', o => o.stLine]];
 
-// Filter (buyer / merchant / type / order status) ke baad ke orders
+// Filter (buyer / merchant / type / order status / teeno line) ke baad ke orders
 function pbOrders() {
   const r = _ppcDash, f = _pb.f;
   return (r.orders || []).filter(o => (!f.buyer || o.buyer === f.buyer) && (!f.merchant || pbU(o.merchant) === f.merchant)
-    && (!f.type || pbU(o.type) === f.type) && (!f.ost || (pbU(o.ostatus) || '(NOT SET)') === f.ost));
+    && (!f.type || pbU(o.type) === f.type) && (!f.ost || (pbU(o.ostatus) || '(NOT SET)') === f.ost)
+    && PB_LINES.every(([k, , g]) => !f[k] || pbLn(g(o)) === f[k]));
 }
 function pbRange(per) {
   const r = _ppcDash;
@@ -19126,6 +19132,7 @@ function pbFilterText() {
   const f = _pb.f, p = [];
   if (f.buyer) p.push('Buyer: ' + f.buyer); if (f.merchant) p.push('Merchant: ' + f.merchant);
   if (f.type) p.push('Type: ' + f.type); if (f.ost) p.push('Order status: ' + f.ost);
+  PB_LINES.forEach(([k, l]) => { if (f[k]) p.push(l + ': ' + f[k]); });
   return p.join(' · ');
 }
 // PDF / CSV — filter ke saath chaaron period
@@ -19159,7 +19166,13 @@ function pbRenderFilters() {
   const opts = (vals, cur, lbl) => `<option value="">${lbl}</option>` +
     vals.map(v => `<option value="${escapeHtml(v)}"${v === cur ? ' selected' : ''}>${escapeHtml(v)}</option>`).join('');
   const sel = (k, vals, lbl) => `<select onchange="pbSet('${k}', this.value)">${opts(vals, f[k], lbl)}</select>`;
-  const any = f.buyer || f.merchant || f.type || f.ost || _pb.step || _pb.st !== 'all' || _pb.q;
+  // Line filter: value = pbLn (milane ke liye), dikhe sheet jaisa hi (Sticker / Printing)
+  const selLn = (k, g) => { const m = new Map();
+    all.forEach(o => { const v = pbLn(g(o)); if (!m.has(v)) m.set(v, v === '(NOT SET)' ? v : String(g(o)).trim().replace(/\s+/g, ' ')); });
+    if (f[k] && !m.has(f[k])) m.set(f[k], f[k]);
+    return `<select onchange="pbSet('${k}', this.value)"><option value="">All</option>${[...m].sort((a, b) => a[1].localeCompare(b[1]))
+      .map(([v, l]) => `<option value="${escapeHtml(v)}"${v === f[k] ? ' selected' : ''}>${escapeHtml(l)}</option>`).join('')}</select>`; };
+  const any = f.buyer || f.merchant || f.type || f.ost || PB_LINES.some(([k]) => f[k]) || _pb.step || _pb.st !== 'all' || _pb.q;
   el.innerHTML = `
     <div><label>As-of date</label><input type="date" value="${escapeHtml(r.asOf || '')}" onchange="pbAsOf(this.value)"></div>
     <div><label>Period</label><div class="pb-per">${PB_PER.map(([k, l]) =>
@@ -19170,6 +19183,7 @@ function pbRenderFilters() {
     <div><label>Merchant</label>${sel('merchant', uniq(o => pbU(o.merchant)), 'All merchants')}</div>
     <div><label>Type</label>${sel('type', uniq(o => pbU(o.type)), 'All types')}</div>
     <div><label>Order status</label>${sel('ost', uniq(o => pbU(o.ostatus) || '(NOT SET)'), 'All')}</div>
+    ${PB_LINES.map(([k, l, g]) => `<div><label>${l}</label>${selLn(k, g)}</div>`).join('')}
     ${any ? '<button type="button" class="btn btn-outline btn-sm" onclick="pbClear()">✕ Clear filters</button>' : ''}
     <div class="src" title="Click any bar, row or card to drill down">Week <b>${escapeHtml(r.week || '')}</b> ${_pdDate(r.weekFrom).slice(0, 5)} → ${_pdDate(r.weekTo).slice(0, 5)} · <b>${escapeHtml(r.month || '')}</b><br>
       ${_pdNum(pbOrders().length)} / ${_pdNum(all.length)} line items · ${escapeHtml(r.label || '')}${pbMan() ? '<br>Plan date = PPC Date' : ''}</div>`;
@@ -19252,7 +19266,7 @@ function pbStep(code, toggle) {
   pbRenderFilters(); pbRenderBody();
 }
 function pbClear() {
-  _pb.f = { buyer: '', merchant: '', type: '', ost: '' }; _pb.step = ''; _pb.st = 'all'; _pb.q = ''; _pb.sort = null; _pb.more = false;
+  _pb.f = { buyer: '', merchant: '', type: '', ost: '', cut: '', stk: '', stl: '' }; _pb.step = ''; _pb.st = 'all'; _pb.q = ''; _pb.sort = null; _pb.more = false;
   pbRenderFilters(); pbRenderBody();
 }
 // KPI card par click — neeche line items usi hisaab se
@@ -21452,15 +21466,55 @@ function vdFilter(noDate) {
 const VD_PANELS = ['trend', 'kar', 'cat', 'month', 'daily', 'top', 'skill'];
 const vdShort = v => Math.abs(v) >= 100000 ? (v / 100000).toFixed(1).replace(/\.0$/, '') + 'L' : Math.abs(v) >= 1000 ? (v / 1000).toFixed(1).replace(/\.0$/, '') + 'k' : String(v);
 const vdCatColor = c => c === 'Skilled' ? '#059669' : c === 'Semi-Skilled' ? '#6366f1' : '#3b82f6';
-// bar ke upar / aage uska number (Power BI ke data label jaisa)
+// bar ke upar / aage uska number (Power BI ke data label jaisa).
+// Harsh (1 Dec 2026): "formatting theek karo, aage peeche ho raha hai" — mahine ke ~28 din me khade bar patle
+// hote hain aur seedhe number (12.3k, 11.3k …) ek doosre par chadh jaate the. Ab jagah kam ho to number khada
+// (neeche se upar) likhte hain aur uske liye chart ke upar jagah chhodte hain; khade bhi takrayein (bahut din)
+// to beech ke kuch chhod dete hain (tooltip me sab hai). Aakhri bar ka number kinare se bahar nahi katta.
+const VD_LBL_FONT = '600 10px Inter, sans-serif';
+function vdLblTexts(ch) { const ds = ch.data.datasets[0]; return ds.data.map(v => v ? vdShort(Math.round(v)) : ''); }
+// Khade (column) chart me number khade likhne hain? Layout ke waqt tay hota hai, wahi draw me
+function vdLblTop(ch) {
+  if (ch.options.indexAxis === 'y') return 16;
+  const n = (ch.data.labels || []).length || 1, ctx = ch.ctx;
+  ctx.save(); ctx.font = VD_LBL_FONT;
+  const w = Math.max(0, ...vdLblTexts(ch).map(t => t ? ctx.measureText(t).width : 0));
+  ctx.restore();
+  const area = ch.scales.x && ch.scales.x.width > 0 ? ch.scales.x.width : ch.width - 40;
+  ch.$vdVert = w + 4 > area / n;
+  return ch.$vdVert ? Math.ceil(w) + 10 : 16;
+}
+// Khade number kin bar par: sabse ooncha pehle; wahi jiska number na kisi doosre number se takraaye, na
+// padosi (ooncha) bar uske beech aaye. Jagah ho to sab, bahut patle bar (bahut din) me sirf chotiyan.
+function vdLblPick(ch, txt) {
+  const ctx = ch.ctx, bars = ch.getDatasetMeta(0).data, ok = [];
+  ctx.save(); ctx.font = VD_LBL_FONT;
+  const ws = txt.map(t => t ? ctx.measureText(t).width : 0);
+  ctx.restore();
+  bars.map((b, i) => i).filter(i => txt[i]).sort((a, b) => bars[a].y - bars[b].y || a - b).forEach(i => {
+    const b = bars[i];
+    if (ok.some(j => Math.abs(bars[j].x - b.x) < 9)) return;
+    if (bars.some((o, j) => j !== i && o.y < b.y - 4 && Math.abs(o.x - b.x) < o.width / 2 + 4)) return;
+    ok.push(i);
+  });
+  return ok.map(i => ({ i, w: ws[i] }));
+}
 const vdLabels = { id: 'vdLabels', afterDatasetsDraw(ch) {
-  const ctx = ch.ctx, horiz = ch.options.indexAxis === 'y', ds = ch.data.datasets[0];
-  ctx.save(); ctx.font = '600 10px Inter, sans-serif'; ctx.fillStyle = '#334155';
-  ch.getDatasetMeta(0).data.forEach((bar, i) => {
-    const v = ds.data[i]; if (!v) return;
-    const t = vdShort(Math.round(v));
-    if (horiz) { ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(t, bar.x + 4, bar.y); }
-    else { ctx.textAlign = 'center'; ctx.textBaseline = 'bottom'; ctx.fillText(t, bar.x, bar.y - 3); }
+  const ctx = ch.ctx, horiz = ch.options.indexAxis === 'y', txt = vdLblTexts(ch), bars = ch.getDatasetMeta(0).data;
+  ctx.save(); ctx.font = VD_LBL_FONT; ctx.fillStyle = '#334155';
+  if (!horiz && ch.$vdVert) {
+    vdLblPick(ch, txt).forEach(({ i }) => {
+      ctx.save(); ctx.translate(bars[i].x, bars[i].y - 4); ctx.rotate(-Math.PI / 2);
+      ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(txt[i], 0, 0); ctx.restore();
+    });
+    ctx.restore(); return;
+  }
+  bars.forEach((bar, i) => {
+    const t = txt[i]; if (!t) return;
+    if (horiz) { ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(t, bar.x + 4, bar.y); return; }
+    const w = ctx.measureText(t).width;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+    ctx.fillText(t, Math.min(Math.max(bar.x, w / 2 + 1), ch.width - w / 2 - 1), bar.y - 3);
   });
   ctx.restore();
 } };
@@ -21535,7 +21589,7 @@ function vdPTrend() {
   if (typeof Chart === 'undefined' || !g.length) return;
   _vd.charts.trend = new Chart(document.getElementById('vdChTrend'), { type: 'bar', plugins: [vdLabels],
     data: { labels: g.map(x => vdD(x.key).slice(0, 5)), datasets: [{ data: g.map(x => Math.round(vdVal(x, by) * 100) / 100), backgroundColor: '#3b82f6', hoverBackgroundColor: '#1d4ed8', borderRadius: 4, maxBarThickness: 48 }] },
-    options: { responsive: true, maintainAspectRatio: false, animation: false, layout: { padding: { top: 16 } },
+    options: { responsive: true, maintainAspectRatio: false, animation: false, layout: { padding: c => ({ top: vdLblTop(c.chart) }) },
       onClick: (e, els) => { if (els.length) vdDayFilter(g[els[0].index].key); },
       onHover: (e, els) => { const t = e && e.native && e.native.target; if (t) t.style.cursor = els.length ? 'pointer' : 'default'; },
       plugins: { legend: { display: false }, tooltip: { callbacks: {
