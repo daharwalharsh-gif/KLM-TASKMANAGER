@@ -155,7 +155,7 @@ const _dbReady = db.init()
 // Ye guard pehle sirf Vercel par lagta tha. Par jo bhi process isi Postgres se
 // juda ho (local dev server bhi) uski purani memory ka full-table flush live
 // data mita sakta hai — isliye ab ye har jagah chalta hai.
-const READONLY_POST = new Set(['/login']);
+const READONLY_POST = new Set(['/login', '/password/verify']);   // verify: Forgot Password? me purana password jaanchna (1 Dec 2026)
 app.use('/api', async (req, res, next) => {
   const isMutation = req.method !== 'GET' && req.method !== 'HEAD' && !READONLY_POST.has(req.path);
   try { await db.reload(isMutation); }
@@ -1226,6 +1226,38 @@ app.post('/api/login', async (req, res) => {
 app.post('/api/logout', (req, res) => {
   res.clearCookie('token');
   res.json({ success: true });
+});
+// Login page ka "Forgot Password?" (1 Dec 2026) — koi bhi apna password khud badal sake:
+// pehle email + purana password (login jaisa hi check), sahi ho to naya password do baar.
+// Bina login ke chalta hai, isliye har baar purana password dobara jaanchte hain.
+async function pwUserCheck(email, oldPassword) {
+  email = String(email || '').trim();
+  if (!email || typeof oldPassword !== 'string' || !oldPassword) return null;
+  const [rows] = await db.query('SELECT id, email, password FROM users WHERE email = ?', [email]);
+  const user = rows[0];
+  const check = user ? checkPassword(oldPassword, user.password) : { ok: false };
+  return check && check.ok ? user : null;
+}
+app.post('/api/password/verify', async (req, res) => {
+  try {
+    const { email, oldPassword } = req.body || {};
+    const user = await pwUserCheck(email, oldPassword);
+    if (!user) return res.status(401).json({ error: 'Email or old password is incorrect' });
+    res.json({ ok: true });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+app.post('/api/password/change', async (req, res) => {
+  try {
+    const { email, oldPassword, newPassword } = req.body || {};
+    if (typeof newPassword !== 'string' || newPassword.trim().length < 4)
+      return res.status(400).json({ error: 'New password must be at least 4 characters' });
+    if (newPassword.length > 100) return res.status(400).json({ error: 'New password is too long' });
+    if (newPassword === oldPassword) return res.status(400).json({ error: 'New password must be different from the old password' });
+    const user = await pwUserCheck(email, oldPassword);
+    if (!user) return res.status(401).json({ error: 'Email or old password is incorrect' });
+    await db.query('UPDATE users SET password=? WHERE id=?', [newPassword, user.id]);
+    res.json({ success: true });
+  } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 app.get('/api/me', requireAuth, async (req, res) => {
