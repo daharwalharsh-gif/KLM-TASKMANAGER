@@ -8031,7 +8031,7 @@ async function rlLoadList(which) {
       <th style="width:148px">Rate Approved Date</th><th style="text-align:left">Buyer</th>
       <th style="text-align:left">Style</th><th style="width:90px">Operations</th><th style="width:100px">Total</th>
       <th style="width:100px">PDF view</th><th style="text-align:left">Created by</th>
-      <th style="text-align:left;width:140px">Updated</th><th style="width:${which === 'completed' ? 180 : 96}px">Action</th>
+      <th style="text-align:left;width:140px">Updated</th><th style="width:${which === 'completed' ? 270 : 96}px">Action</th>
     </tr></thead><tbody>` +
     list.map((x, i) => {
       const cost = x.kind === 'cost';
@@ -8052,9 +8052,15 @@ async function rlLoadList(which) {
         <td style="padding:9px 10px;white-space:nowrap">${escapeHtml(rlStamp(x.updated_at))}</td>
         <td style="text-align:center;white-space:nowrap"><button class="btn btn-outline btn-sm"
           onclick="rlOpen(${x.id})">${rlCanEdit() ? '✏️ Edit' : '👁 View'}</button>${which === 'completed' && rlCanEdit()
-          ? ` <button class="btn btn-outline btn-sm" style="color:#6d28d9;border-color:#ddd6fe" title="Make a revised copy dated today — the original stays as it is" onclick="rlRevise(${x.id})">🔄 Revise</button>` : ''}</td>
+          ? ` <button class="btn btn-outline btn-sm" style="color:#6d28d9;border-color:#ddd6fe" title="Make a revised copy dated today — the original stays as it is" onclick="rlRevise(${x.id})">🔄 Revise</button>` : ''}${which === 'completed' && rlCanDel(x)
+          ? ` <button class="btn btn-outline btn-sm" style="color:#dc2626;border-color:#fecaca" title="Delete this sheet permanently" onclick="rlDelete(${x.id})">🗑 Delete</button>` : ''}</td>
       </tr>`;
     }).join('') + '</tbody></table></div>';
+}
+// Delete ka button kise — server jaisa hi: admin koi bhi, rate list wala user sirf apni banayi sheet
+// (Harsh, 3 Dec 2026: Completed list me Delete wapas — 14 Sep ko hataya tha)
+function rlCanDel(x) {
+  return rlCanEdit() && (ME.role === 'admin' || (!!x.created_by && String(x.created_by) === String(ME.id)));
 }
 // Delete — poochh kar, aur hamesha ke liye
 async function rlDelete(id) {
@@ -8062,7 +8068,10 @@ async function rlDelete(id) {
   const rec = (all || []).find(x => String(x.id) === String(id));
   const what = rec ? ([rec.buyer, rec.style].filter(Boolean).join(' — ') || ('#' + id)) : ('#' + id);
   const kind = rec && rec.kind === 'cost' ? 'cost sheet' : 'rate list';
-  if (!confirm('Delete this ' + kind + ' permanently?\n\n' + what + '\n\nThis cannot be undone.')) return;
+  // Revise se bani copy mitao to pichhla version (jo ab tak chhupa tha) list me wapas dikhne lagta hai
+  const prev = rec && rec.revised_from ? (all || []).find(x => String(x.id) === String(rec.revised_from)) : null;
+  const back = prev ? '\n\nThe earlier version of this sheet' + (prev.sheet_date ? ' (dated ' + rlDMY(prev.sheet_date) + ')' : '') + ' will show in the list again.' : '';
+  if (!confirm('Delete this ' + kind + ' permanently?\n\n' + what + back + '\n\nThis cannot be undone.')) return;
   const r = await api('/api/rate-lists/' + id, 'DELETE');
   if (!r || r.error) return showToast((r && r.error) || 'Could not delete this sheet', 'error');
   if (_rlCache) _rlCache = _rlCache.filter(x => String(x.id) !== String(id));
