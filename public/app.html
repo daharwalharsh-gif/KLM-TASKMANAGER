@@ -7115,6 +7115,14 @@ function rlApplyEditAccess() {
   // toolbar ke wo buttons jo data badalte hain (PDF chhod kar)
   ['rlNewBtn'].forEach(id => { const el = document.getElementById(id); if (el) el.style.display = can ? '' : 'none'; });
   document.querySelectorAll('[data-rl-edit]').forEach(el => { el.style.display = can ? '' : 'none'; });
+  // Upar wali line Complete aur Reopen dono dikha deti thi — Completed sheet par Complete nahi,
+  // sirf Reopen (warna Buyer / Style badal kar Complete dabane se purani sheet hi badal jaati)
+  if (can && typeof _rlCur !== 'undefined' && _rlCur) {
+    const done = _rlCur.status === 'completed';
+    const cb = document.getElementById('rlCCompleteBtn'), rb = document.getElementById('rlCReopenBtn');
+    if (cb) cb.style.display = done ? 'none' : '';
+    if (rb) rb.style.display = done ? '' : 'none';
+  }
   // header ke input — dekhne ke liye khule, badalne ke liye band
   ['rlCDate','rlCBuyer','rlCStyle','rlCFabric','rlCGsm','rlDate','rlBuyer','rlStyle']
     .forEach(id => {
@@ -7927,11 +7935,13 @@ async function rlSave(newStatus) {
     sheet_date: c.sheet_date || '', fabric: c.fabric || '', gsm: c.gsm || '',
     dates: c.dates, rows: c.rows, files: c.files };
   if (newStatus) payload.status = newStatus;   // Save aur Complete ek hi call me
-  // Completed sheet me Style ka naam badal kar Save = NAYI sheet ban jaati hai (wo bhi Completed);
-  // purani jaisi thi waisi rehti hai. Style wahi ho to Save pehle jaisa (Harsh, 27 Oct 2026).
+  // Completed sheet me Style YA Buyer (party) ka naam badal kar Save = NAYI sheet ban jaati hai (wo bhi
+  // Completed); purani jaisi thi waisi rehti hai. Dono wahi ho to Save pehle jaisa (Harsh, 27 Oct 2026;
+  // Buyer bhi — 5 Dec 2026: same style ke rate dusri party ke naam se alag save karne ke liye).
   const orig = c.id && !newStatus ? (_rlCache || []).find(x => String(x.id) === String(c.id)) : null;
+  const rlKey = v => String(v || '').trim().toLowerCase();
   const asNew = !!(orig && orig.status === 'completed' &&
-    String(orig.style || '').trim().toLowerCase() !== String(c.style || '').trim().toLowerCase());
+    (rlKey(orig.style) !== rlKey(c.style) || rlKey(orig.buyer) !== rlKey(c.buyer)));
   let r = c.id && !asNew ? await api('/api/rate-lists/' + c.id, 'PUT', payload)
                          : await api('/api/rate-lists', 'POST', payload);
   if (asNew && r && !r.error && r.id) {
@@ -7963,7 +7973,7 @@ async function rlSave(newStatus) {
   if (!c.createdByName && window.ME) c.createdByName = ME.name || '';
   rlCacheSet(c);
   rlRenderHead();
-  showToast(asNew ? '💾 Saved as a new sheet (style changed) — the old one stays as it was'
+  showToast(asNew ? '💾 Saved as a new sheet (buyer / style changed) — the old one stays as it was'
     : c.kind === 'cost' ? '💾 Cost sheet saved' : '💾 Rate list saved', 'success');
   return true;
 }
