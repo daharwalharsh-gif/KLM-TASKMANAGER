@@ -19431,9 +19431,9 @@ function pbItemsData() {
       { h: 'Status', g: x => PB_SEV[x.t], f: x => `<span class="pb-b ${x.t}">${PB_ALL_LBL[x.t]}</span>`, csv: x => PB_ALL_LBL[x.t] },
       { h: 'Steps done', g: x => x.done, n: 1, f: x => `${x.done} / ${x.tot}`, csv: x => `${x.done} / ${x.tot}` },
       // Sheet ke AD / AT / BL — line kaun si hai (Harsh, 19 Nov 2026)
-      { h: 'Cutting Line (AD)', tip: 'Sheet column AD — Cutting + Bundling: LINE/MASTER', sh: 1, wr: 1, g: x => x.o.cutLine || '' },
-      { h: 'Sticker / Print (AT)', tip: 'Sheet column AT — Sticker / Printing: LINE/MASTER', sh: 1, wr: 1, g: x => x.o.stkLine || '' },
-      { h: 'Stitching Line (BL)', tip: 'Sheet column BL — Issue For Stitching: Line', sh: 1, wr: 1, g: x => x.o.stLine || '' }]);
+      { h: 'Cutting Line (AD)', tip: 'Sheet column AD — Cutting + Bundling: LINE/MASTER', sh: 1, wr: 1, ln: 'cut', g: x => x.o.cutLine || '' },
+      { h: 'Sticker / Print (AT)', tip: 'Sheet column AT — Sticker / Printing: LINE/MASTER', sh: 1, wr: 1, ln: 'stk', g: x => x.o.stkLine || '' },
+      { h: 'Stitching Line (BL)', tip: 'Sheet column BL — Issue For Stitching: Line', sh: 1, wr: 1, ln: 'stl', g: x => x.o.stLine || '' }]);
   }
   const srt = _pb.sort && cols[_pb.sort.i] ? _pb.sort : null;
   if (srt) {
@@ -19482,7 +19482,11 @@ function pbItemsTable() {
   }
   if (!list.length) { box.innerHTML = top + '<div class="vd-empty">No line items match these filters.</div>'; return; }
   const shown = _pb.more ? list : list.slice(0, PB_LIMIT), srt = _pb.sort;
-  const head = cols.map((c, i) => `<th class="s${c.n ? ' n' : ''}${c.sh ? ' sh' : ''}${c.wr ? ' wr' : ''}" onclick="pbSort(${i})" title="${escapeHtml(c.tip || 'Sort')}">${escapeHtml(c.h)}${
+  // Line filter (Cutting / Sticker-Print / Stitching) laga ho to table me sirf usi line ka column,
+  // baaki line column chhupe; koi line filter nahi to teeno (Harsh, 7 Dec 2026). CSV me sab rehte hain.
+  const lf = PB_LINES.filter(([k]) => _pb.f[k]).map(([k]) => k);
+  const vis = c => !c.ln || !lf.length || lf.includes(c.ln);
+  const head = cols.map((c, i) => !vis(c) ? '' : `<th class="s${c.n ? ' n' : ''}${c.sh ? ' sh' : ''}${c.wr ? ' wr' : ''}" onclick="pbSort(${i})" title="${escapeHtml(c.tip || 'Sort')}">${escapeHtml(c.h)}${
     srt && srt.i === i ? (srt.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('');
   const cell = (c, x) => {
     if (c.f) return c.f(x);
@@ -19491,7 +19495,7 @@ function pbItemsTable() {
     return v === '' || v == null ? '<span style="color:#cbd5e1">—</span>' : escapeHtml(v);
   };
   box.innerHTML = top + `<table class="own-tbl vd-tbl pb-it"><thead><tr><th>#</th>${head}</tr></thead><tbody>${shown.map((x, n) =>
-    `<tr onclick="pbItem(${x.o.row})" title="Click for every step of this line item"><td>${n + 1}</td>${cols.map(c =>
+    `<tr onclick="pbItem(${x.o.row})" title="Click for every step of this line item"><td>${n + 1}</td>${cols.map(c => !vis(c) ? '' :
       `<td class="${c.n ? 'n' : ''}${c.c ? ' ' + c.c : ''}">${cell(c, x)}</td>`).join('')}</tr>`).join('')}</tbody></table>` +
     (list.length > shown.length ? `<button type="button" class="btn btn-outline btn-sm pb-more" onclick="_pb.more = true; pbItemsTable()">Show all ${_pdNum(list.length)} line items</button>` : '');
 }
