@@ -6457,6 +6457,59 @@ function kpBuildRows(p, who, savedOn) {
   return out;
 }
 
+// ── Qty check — "system check" tab (Harsh, 10 Dec 2026) ──
+// App se voucher bhejne se PEHLE: system check tab me us Buyer + Style (+ Product Name + Line Man, jo bhare hon)
+// + Operation ki ACTUAL ISSUE QTY se zyada pcs na ho jaayein. Ab tak ke pcs = ALL LINE DATA ENTRY me pehle bhare
+// (app se) + is entry ke. Zyada ho (jaise issue 500, total 502) to KUCH NAHI likhte — error me system check ki
+// poori heading. system check me jo khaana khaali ho (PI# NO, Line Man…) wo sab se milta hai; Style / Operation /
+// Issue Qty khaali = wo row check nahi karti. Naam me space / & / . ka farak nahi. Tab hi na ho to check nahi.
+const KP_CHK_TAB = 'SYSTEM CHECK';
+const kpKey = s => kpNorm(s).replace(/[^A-Z0-9]/g, '');
+const KP_CHK_F = ['buyer', 'style', 'product', 'line'];
+async function kpQtyCheck(api, sid, props, rows) {
+  const none = { checked: 0, over: [], unmatched: [] };
+  const chkP = props.find(p => kpNorm(p.title) === KP_CHK_TAB), dataP = props.find(p => kpNorm(p.title) === kpNorm(KP_TAB));
+  if (!chkP || !dataP) return none;
+  const r = await api.spreadsheets.values.batchGet({ spreadsheetId: sid,
+    ranges: [`'${chkP.title}'!A1:Z`, `'${dataP.title}'!A1:AZ`], valueRenderOption: 'UNFORMATTED_VALUE' });
+  const vr = r.data.valueRanges || [], cv = (vr[0] && vr[0].values) || [], dv = (vr[1] && vr[1].values) || [];
+  const s = (row, i) => i < 0 ? '' : String((row || [])[i] == null ? '' : row[i]).trim();
+  const head = (v, must) => v.findIndex((row, i) => i < 8 && (row || []).some(c => kpNorm(c) === must));
+  const ch = head(cv, 'ACTUAL ISSUE QTY'), dh = head(dv, 'KARIGER NAME');
+  if (ch < 0 || dh < 0) return none;
+  const CH = cv[ch].map(kpNorm), DH = dv[dh].map(kpNorm);
+  const ci = (...n) => CH.findIndex(h => n.includes(h)), di = (...n) => DH.findIndex(h => n.includes(h));
+  const C = { pi: CH.findIndex(h => /^PI\W*NO/.test(h)), issue: ci('ACTUAL ISSUE QTY'), buyer: ci('BUYER', 'BUYER NAME'), style: ci('STYLE'),
+    product: ci('PRODUCT NAME', 'PRODUCT'), line: ci('LINE MAN', 'LINEMAN'), op: ci('OPERATION'), opNo: ci('OPERATION NO', 'OP NO') };
+  const D = { buyer: di('BUYER NAME', 'BUYER'), style: di('STYLE'), product: di('PRODUCT NAME'), line: di('LINE MAN'), op: di('OPERATION'), pcs: di('NO OF PCS') };
+  const ctl = [];
+  cv.slice(ch + 1).forEach((row, i) => {
+    const raw = {}; Object.keys(C).forEach(k => { raw[k] = s(row, C[k]); });
+    if (!raw.style || !raw.op || raw.issue === '') return;
+    const key = {}; KP_CHK_F.concat('op').forEach(k => { key[k] = kpKey(raw[k]); });
+    ctl.push({ row: ch + 2 + i, raw, key, issue: kpNum(raw.issue) });
+  });
+  const rec = g => ({ buyer: kpKey(g('buyer')), style: kpKey(g('style')), product: kpKey(g('product')), line: kpKey(g('line')),
+    op: kpKey(g('op')), name: g('op'), pcs: kpNum(g('pcs')) });
+  const before = dv.slice(dh + 1).map(row => rec(k => s(row, D[k]))).filter(d => d.op && d.pcs);
+  const NK = { buyer: 'BUYER NAME', style: 'STYLE', product: 'PRODUCT NAME', line: 'LINE MAN', op: 'OPERATION', pcs: 'NO OF PCS' };
+  const now = rows.map(x => rec(k => String(x[NK[k]] == null ? '' : x[NK[k]]).trim())).filter(d => d.op && d.pcs);
+  const hit = (c, d) => c.key.op === d.op && KP_CHK_F.every(f => !c.key[f] || c.key[f] === d[f]);
+  const sum = (list, c) => list.reduce((a, d) => a + (hit(c, d) ? d.pcs : 0), 0);
+  const over = []; let checked = 0;
+  for (const c of ctl) {
+    const add = sum(now, c); if (!add) continue;
+    checked++;
+    const done = sum(before, c), total = done + add;
+    if (total > c.issue) over.push({ row: c.row, pi: c.raw.pi, issue: c.issue, buyer: c.raw.buyer, style: c.raw.style, product: c.raw.product,
+      line: c.raw.line, op: c.raw.op, opNo: c.raw.opNo, already: done, now: add, total, check: c.issue - total });
+  }
+  // Is Buyer + Style ki rows system check me hain par ye operation (ya line man) nahi mila — check nahi hua (sirf batate hain)
+  const sameStyle = (c, d) => ['buyer', 'style'].every(f => !c.key[f] || c.key[f] === d[f]);
+  const unmatched = [...new Set(now.filter(d => ctl.some(c => sameStyle(c, d)) && !ctl.some(c => hit(c, d))).map(d => d.name))];
+  return { checked, over, unmatched };
+}
+
 // Sheet me likho. api = Google Sheets client (alag parameter taaki bina internet ke bhi test ho sake)
 async function kpWrite(api, rows, sheetId) {
   const sid = sheetId || KP_SHEET_ID;
@@ -6472,6 +6525,12 @@ async function kpWrite(api, rows, sheetId) {
   const tabProp = (meta.data.sheets || []).map(s => s.properties).find(p => kpNorm(p.title) === kpNorm(KP_TAB));
   if (!tabProp) throw new Error(`Tab "${KP_TAB}" not found in the sheet. Tabs: ${(meta.data.sheets || []).map(s => '"' + s.properties.title + '"').join(', ')}`);
   const tab = tabProp.title;
+  // Pehle qty check (system check tab) — zyada ho to yahin ruk jaao, sheet me kuch nahi likha jaata
+  const qc = await kpQtyCheck(api, sid, (meta.data.sheets || []).map(s => s.properties), rows);
+  if (qc.over.length) {
+    const e = new Error(`NO OF PCS is more than the ACTUAL ISSUE QTY (system check tab) for ${qc.over.length} operation(s) — nothing was sent`);
+    e.qtyOver = qc.over; throw e;
+  }
   const top = (await api.spreadsheets.values.get({ spreadsheetId: sid, range: `'${tab}'!A1:AZ8` })).data.values || [];
   let hr = top.findIndex(r => (r || []).some(c => kpNorm(c) === 'KARIGER NAME'));
   if (hr < 0) throw new Error('Heading row (KARIGER NAME …) not found in the first 8 rows of the tab.');
@@ -6499,16 +6558,18 @@ async function kpWrite(api, rows, sheetId) {
   // number), aur AAKHRI bhari row ke theek neeche (beech ki kisi khaali row me nahi, bhari row kabhi nahi).
   const values = rows.map(r => { const line = new Array(width).fill(null); for (const [k, v] of Object.entries(r)) if (colOf[k] !== undefined) line[colOf[k]] = v; return line; });
   const lastL = colLetter(width - 1);
-  const body = (await api.spreadsheets.values.get({ spreadsheetId: sid, range: `'${tab}'!A${hr + 2}:${lastL}` })).data.values || [];
+  // Formula wale khaane (jaise RECEIVED QTY =M3/N3, jo khaali row me #DIV/0! dikhata hai) row ko bhari nahi banate —
+  // warna nayi entry upar ki khaali rows chhod kar aakhri formula row ke neeche chali jaati thi (10 Dec 2026)
+  const body = (await api.spreadsheets.values.get({ spreadsheetId: sid, range: `'${tab}'!A${hr + 2}:${lastL}`, valueRenderOption: 'FORMULA' })).data.values || [];
   let lastFilled = hr + 1;                          // heading row (1-based)
-  body.forEach((r, i) => { if ((r || []).some(c => String(c == null ? '' : c).trim() !== '')) lastFilled = hr + 2 + i; });
+  body.forEach((r, i) => { if ((r || []).some(c => { const t = String(c == null ? '' : c).trim(); return t !== '' && !t.startsWith('='); })) lastFilled = hr + 2 + i; });
   const first = lastFilled + 1, last = first + values.length - 1;
   const rowCount = (tabProp.gridProperties || {}).rowCount || 0;
   if (last > rowCount) await api.spreadsheets.batchUpdate({ spreadsheetId: sid, requestBody: { requests: [
     { appendDimension: { sheetId: tabProp.sheetId, dimension: 'ROWS', length: last - rowCount } }] } });
   const range = `'${tab}'!A${first}:${lastL}${last}`;
   await api.spreadsheets.values.update({ spreadsheetId: sid, range, valueInputOption: 'RAW', requestBody: { values } });
-  return { added: rows.length, newColumns: need, updatedRange: range };
+  return { added: rows.length, newColumns: need, updatedRange: range, qtyChecked: qc.checked, qtyUnmatched: qc.unmatched };
 }
 
 // ── KARIGER PAYMENT VOUCHER .xlsx file me seedha likhna (Harsh, 21 Oct 2026) ──
@@ -6809,6 +6870,7 @@ app.post('/api/ratelist/gsheet', requireAuth, requireRateListEdit, async (req, r
       : await kpWrite(await getSheetsClient(['https://www.googleapis.com/auth/spreadsheets']), rows);
     res.json({ success: true, ...r, url: `https://docs.google.com/spreadsheets/d/${KP_SHEET_ID}/edit?gid=${KP_GID}#gid=${KP_GID}` });
   } catch (err) {
+    if (err.qtyOver) return res.status(409).json({ error: err.message, qtyOver: err.qtyOver });   // qty check — kuch nahi likha
     console.error('Kariger sheet write FAILED:', err.message);
     res.status(500).json({ error: err.message });
   }

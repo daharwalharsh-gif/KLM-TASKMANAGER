@@ -21190,11 +21190,39 @@ async function gsSend() {
   const b = document.getElementById('gsSendBtn'); if (b) { b.disabled = true; b.textContent = '⏳ Sending…'; }
   const r = await api('/api/ratelist/gsheet', 'POST', { head: H, ops, totalRate: _gs.ops.reduce((n, o) => n + rlNum(o.rate), 0) });
   if (b) { b.disabled = false; b.textContent = '📤 Send to Google Sheet'; }
+  if (r && r.qtyOver && r.qtyOver.length) { gsQtyOverShow(r.qtyOver); return; }   // issue qty se zyada — kuch nahi gaya, form waisa hi
   if (!r || r.error) { alert((r && r.error) || 'Could not send'); return; }
   _gs.sent += r.added || 0; if (r.url) _gs.url = r.url;
-  showToast(`✅ ${r.added} row(s) added to the Google Sheet` + (r.newColumns && r.newColumns.length ? ` · new columns: ${r.newColumns.join(', ')}` : ''), 'success');
+  const um = r.qtyUnmatched || [];
+  showToast(`✅ ${r.added} row(s) added to the Google Sheet` + (r.newColumns && r.newColumns.length ? ` · new columns: ${r.newColumns.join(', ')}` : '')
+    + (um.length ? ` · ⚠ Qty not checked (not in the system check tab): ${um.slice(0, 3).join(', ')}${um.length > 3 ? ' +' + (um.length - 3) + ' more' : ''}` : ''),
+    'success', um.length ? 8000 : 3000);
   // Bhej diya to form apne aap khaali — agla voucher naye (blank) page se (20 Nov 2026)
   gsReset(); gsRender();
+}
+// NO OF PCS > ACTUAL ISSUE QTY ("system check" tab) — server ne kuch nahi likha. system check ki poori heading
+// ke saath popup, aur har operation ke neeche saaf line: issue kitni thi, kitne pehle bhare, ab kitne (Harsh, 10 Dec 2026)
+function gsQtyOverShow(list) {
+  let m = document.getElementById('gsQtyModal');
+  if (!m) { m = document.createElement('div'); m.className = 'modal-overlay'; m.id = 'gsQtyModal'; document.body.appendChild(m); }
+  const n = v => (Number(v) || 0).toLocaleString('en-IN'), e = v => escapeHtml(String(v == null ? '' : v)), d = v => e(v) || '—';
+  const H = ['PI# NO', 'ACTUAL ISSUE QTY', 'BUYER', 'STYLE', 'PRODUCT NAME', 'LINE MAN', 'OPERATION', 'OPERATION NO', 'ALREADY ENTERED', 'THIS ENTRY', 'NEW TOTAL', 'QTY CHECK'];
+  const red = 'color:#b91c1c;font-weight:700';
+  m.innerHTML = `<div class="modal" style="width:auto;max-width:96vw">
+    <div style="font-size:17px;font-weight:700;color:#b91c1c">⚠ NO OF PCS is more than the Actual Issue Qty</div>
+    <div style="font-size:13px;color:#475569;margin:6px 0 12px">Checked against the <b>system check</b> tab of the Google Sheet. <b>Nothing was sent</b> — correct NO OF PCS for ${list.length === 1 ? 'this operation' : 'these operations'} and send again.</div>
+    <div style="overflow:auto;max-height:62vh"><table class="own-tbl" style="font-size:12.5px;white-space:nowrap">
+      <thead><tr>${H.map(h => `<th style="text-align:left;padding:8px 10px;background:#f1f5f9;position:sticky;top:0">${h}</th>`).join('')}</tr></thead>
+      <tbody>${list.map(x => `<tr style="border-top:1px solid #e2e8f0">
+        <td style="padding:8px 10px">${d(x.pi)}</td><td style="padding:8px 10px;text-align:right;font-weight:700">${n(x.issue)}</td>
+        <td style="padding:8px 10px">${d(x.buyer)}</td><td style="padding:8px 10px">${d(x.style)}</td><td style="padding:8px 10px">${d(x.product)}</td>
+        <td style="padding:8px 10px">${d(x.line)}</td><td style="padding:8px 10px;font-weight:700">${d(x.op)}</td><td style="padding:8px 10px;text-align:right">${d(x.opNo)}</td>
+        <td style="padding:8px 10px;text-align:right">${n(x.already)}</td><td style="padding:8px 10px;text-align:right">${n(x.now)}</td>
+        <td style="padding:8px 10px;text-align:right;${red}">${n(x.total)}</td><td style="padding:8px 10px;text-align:right;${red}">${n(x.check)}</td></tr>
+        <tr><td colspan="${H.length}" style="padding:0 10px 9px;${red};font-size:12px;font-weight:600">Issue qty was ${n(x.issue)} — ${n(x.already)} already entered + ${n(x.now)} now = ${n(x.total)} (${n(x.total - x.issue)} extra). ${
+          x.issue - x.already > 0 ? 'You can enter at most ' + n(x.issue - x.already) + ' more.' : 'No more pcs can be entered for this operation.'}</td></tr>`).join('')}</tbody></table></div>
+    <div style="margin-top:14px;text-align:right"><button class="btn btn-primary" onclick="closeModal('gsQtyModal')">OK</button></div></div>`;
+  m.classList.add('open');
 }
 
 // ══════════════════════════════════════════════════════
