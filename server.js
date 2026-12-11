@@ -6457,148 +6457,85 @@ function kpBuildRows(p, who, savedOn) {
   return out;
 }
 
-// ── Qty check — "system check" tab (Harsh, 10 Dec 2026) ──
-// App se voucher bhejne se PEHLE: system check tab me us Buyer + Style (+ Product Name + Line Man, jo bhare hon)
-// + Operation ki ACTUAL ISSUE QTY se zyada pcs na ho jaayein. Ab tak ke pcs = ALL LINE DATA ENTRY me pehle bhare
-// (app se) + is entry ke. Zyada ho (jaise issue 500, total 502) to KUCH NAHI likhte — error me system check ki
-// poori heading. system check me jo khaana khaali ho (PI# NO, Line Man…) wo sab se milta hai; Style / Operation /
-// Issue Qty khaali = wo row check nahi karti. Naam me space / & / . ka farak nahi. Tab hi na ho to check nahi.
-const KP_CHK_TAB = 'SYSTEM CHECK';
+// ── Qty check — "OPREATION CHECK SHEET" tab (Harsh, 11 Dec 2026; pehle "system check" tab + FINAL ISSUE balance) ──
+// App se voucher bhejne se PEHLE, har operation: ACTUAL ISSUE QTY − (SUM) NO OF PCS (jo ALL LINE DATA ENTRY me pehle
+// bhare, sab dates) se zyada pcs nahi — jaise issue 300, pehle 277 = ab 23 tak chalega, 24 par error aur sheet me KUCH
+// NAHI jaata. ACTUAL ISSUE QTY = OPREATION CHECK SHEET ka khaana (us Buyer + Style + Product Name + Line Man ka; sheet
+// ka formula FINAL ISSUE tab se laata hai). Operation ki row tab me abhi na ho (pehli entry) to usi style ki ACTUAL ISSUE
+// QTY; style ki koi row hi na ho to wahi jo us khaane ka formula karta hai — FINAL ISSUE tab ke is mahine wale (CURRENT
+// MONTH) ACTUAL ISSUE QTY ka jod. Khaali / 0 = check nahi (success message me "Qty not checked"). Naam me space / & / .
+// / chhote-bade akshar ka farak nahi. FINAL ISSUE ka received-qty BALANCE check hata diya (11 Dec 2026) — wo per-operation
+// sahi entry (300 − 277 = 23) ko bhi rok deta tha.
+const KP_CHK_TAB = 'OPREATION CHECK SHEET';
+const KP_FIN_TAB = 'FINAL ISSUE & RECEIVED DEMO';
 const kpKey = s => kpNorm(s).replace(/[^A-Z0-9]/g, '');
 const KP_CHK_F = ['buyer', 'style', 'product', 'line'];
 async function kpQtyCheck(api, sid, props, rows) {
-  const none = { checked: 0, over: [], unmatched: [], bal: kpBalNone() };
-  const chkP = props.find(p => kpNorm(p.title) === KP_CHK_TAB), dataP = props.find(p => kpNorm(p.title) === kpNorm(KP_TAB));
-  const balP = kpBalTab(props);
-  if (!dataP || (!chkP && !balP)) return none;
-  // ek hi read me teeno tab (ALL LINE DATA ENTRY, system check, FINAL ISSUE) — Sheets reads kam
-  const want = [dataP, chkP, balP];
+  const none = { checked: 0, over: [], unmatched: [] };
+  const chkP = props.find(p => kpNorm(p.title) === KP_CHK_TAB) || props.find(p => /^OP(E|RE)RATIONCHECK/.test(kpKey(p.title)));
+  const dataP = props.find(p => kpNorm(p.title) === kpNorm(KP_TAB));
+  const finP = props.find(p => kpNorm(p.title) === KP_FIN_TAB) || props.find(p => kpNorm(p.title).startsWith('FINAL ISSUE'));
+  if (!chkP || !dataP) return none;
+  // ek hi read me teeno tab (ALL LINE DATA ENTRY, OPREATION CHECK SHEET, FINAL ISSUE) — Sheets reads kam
+  const want = [dataP, chkP, finP];
   const r = await api.spreadsheets.values.batchGet({ spreadsheetId: sid,
     ranges: want.filter(Boolean).map(p => `'${p.title}'!A1:AZ`), valueRenderOption: 'UNFORMATTED_VALUE' });
   const vr = r.data.valueRanges || []; let at = 0;
   const [dv, cv, fv] = want.map(p => p ? (((vr[at++] || {}).values) || []) : []);
-  const bal = balP ? kpBalanceCheck(fv, dv, rows) : kpBalNone();
   const s = (row, i) => i < 0 ? '' : String((row || [])[i] == null ? '' : row[i]).trim();
-  const head = (v, must) => v.findIndex((row, i) => i < 8 && (row || []).some(c => kpNorm(c) === must));
+  const head = (v, must) => v.findIndex((row, i) => i < 10 && (row || []).some(c => kpNorm(c) === must));
   const ch = head(cv, 'ACTUAL ISSUE QTY'), dh = head(dv, 'KARIGER NAME');
-  if (ch < 0 || dh < 0) return { ...none, bal };
+  if (ch < 0 || dh < 0) return none;
   const CH = cv[ch].map(kpNorm), DH = dv[dh].map(kpNorm);
   const ci = (...n) => CH.findIndex(h => n.includes(h)), di = (...n) => DH.findIndex(h => n.includes(h));
   const C = { pi: CH.findIndex(h => /^PI\W*NO/.test(h)), issue: ci('ACTUAL ISSUE QTY'), buyer: ci('BUYER', 'BUYER NAME'), style: ci('STYLE'),
     product: ci('PRODUCT NAME', 'PRODUCT'), line: ci('LINE MAN', 'LINEMAN'), op: ci('OPERATION'), opNo: ci('OPERATION NO', 'OP NO') };
-  const D = { buyer: di('BUYER NAME', 'BUYER'), style: di('STYLE'), product: di('PRODUCT NAME'), line: di('LINE MAN'), op: di('OPERATION'), pcs: di('NO OF PCS') };
-  const ctl = [];
+  const skey = g => KP_CHK_F.map(f => kpKey(g(f))).join('|');
+  const full = g => KP_CHK_F.every(f => g(f) !== '');          // sheet ka formula bhi chaaron bhare hon tabhi qty deta hai
+  // tab ki rows: style -> { ACTUAL ISSUE QTY, PI# NO, har operation ki row }
+  const sty = new Map();
   cv.slice(ch + 1).forEach((row, i) => {
-    const raw = {}; Object.keys(C).forEach(k => { raw[k] = s(row, C[k]); });
-    if (!raw.style || !raw.op || raw.issue === '') return;
-    const key = {}; KP_CHK_F.concat('op').forEach(k => { key[k] = kpKey(raw[k]); });
-    ctl.push({ row: ch + 2 + i, raw, key, issue: kpNum(raw.issue) });
+    const g = k => s(row, C[k]); if (!full(g)) return;
+    const k = skey(g), q = kpNum(g('issue')), n = ch + 2 + i;
+    const x = sty.get(k) || { issue: 0, pi: '', row: n, ops: new Map() };
+    if (!x.issue && q > 0) { x.issue = q; x.row = n; }
+    if (!x.pi && g('pi')) x.pi = g('pi');
+    const ok = kpKey(g('op'));
+    if (ok && !x.ops.has(ok)) x.ops.set(ok, { issue: q > 0 ? q : 0, pi: g('pi'), row: n, op: g('op'), opNo: g('opNo') });
+    sty.set(k, x);
   });
-  const rec = g => ({ buyer: kpKey(g('buyer')), style: kpKey(g('style')), product: kpKey(g('product')), line: kpKey(g('line')),
-    op: kpKey(g('op')), name: g('op'), pcs: kpNum(g('pcs')) });
+  // style ki row hi na ho: OPREATION CHECK SHEET ke ACTUAL ISSUE QTY formula jaisa — FINAL ISSUE ke is mahine wale
+  // ACTUAL ISSUE QTY ka jod (Buyer + Style + Product Name + Line Man)
+  const fin = new Map();
+  const fh = head(fv, 'ACTUAL ISSUE QTY');
+  if (fh >= 0) {
+    const H = fv[fh].map(kpNorm), hi = (...n) => H.findIndex(h => n.includes(h));
+    let cur = -1;
+    for (let rr = 0; rr < fh && cur < 0; rr++) (fv[rr] || []).forEach((c, jj) => { if (cur < 0 && /CURRENT MONTH/.test(kpNorm(c))) cur = jj; });
+    const iq = cur >= 0 ? H.findIndex((h, ii) => ii >= cur && h === 'ACTUAL ISSUE QTY') : H.lastIndexOf('ACTUAL ISSUE QTY');
+    const F = { buyer: hi('BUYER NAME', 'BUYER'), style: hi('STYLE'), product: hi('PRODUCT NAME', 'PRODUCT'), line: hi('LINE MAN', 'LINEMAN') };
+    if (iq >= 0) fv.slice(fh + 1).forEach(row => { const g = k => s(row, F[k]), q = kpNum(s(row, iq)); if (q && full(g)) fin.set(skey(g), (fin.get(skey(g)) || 0) + q); });
+  }
+  const D = { buyer: di('BUYER NAME', 'BUYER'), style: di('STYLE'), product: di('PRODUCT NAME'), line: di('LINE MAN'), op: di('OPERATION'), opNo: di('OPERATION NO'), pcs: di('NO OF PCS') };
+  const rec = g => ({ k: skey(g), full: full(g), op: kpKey(g('op')), name: g('op'), opNo: g('opNo'), pcs: kpNum(g('pcs')),
+    buyer: g('buyer'), style: g('style'), product: g('product'), line: g('line') });
   const before = dv.slice(dh + 1).map(row => rec(k => s(row, D[k]))).filter(d => d.op && d.pcs);
-  const NK = { buyer: 'BUYER NAME', style: 'STYLE', product: 'PRODUCT NAME', line: 'LINE MAN', op: 'OPERATION', pcs: 'NO OF PCS' };
+  const NK = { buyer: 'BUYER NAME', style: 'STYLE', product: 'PRODUCT NAME', line: 'LINE MAN', op: 'OPERATION', opNo: 'OPERATION NO', pcs: 'NO OF PCS' };
   const now = rows.map(x => rec(k => String(x[NK[k]] == null ? '' : x[NK[k]]).trim())).filter(d => d.op && d.pcs);
-  const hit = (c, d) => c.key.op === d.op && KP_CHK_F.every(f => !c.key[f] || c.key[f] === d[f]);
-  const sum = (list, c) => list.reduce((a, d) => a + (hit(c, d) ? d.pcs : 0), 0);
-  const over = []; let checked = 0;
-  for (const c of ctl) {
-    const add = sum(now, c); if (!add) continue;
+  // ek entry me ek operation kai dates par = jod kar
+  const groups = new Map();
+  now.forEach(d => { const id = d.k + '#' + d.op, g = groups.get(id); if (g) g.pcs += d.pcs; else groups.set(id, { ...d }); });
+  const over = [], unmatched = new Set(); let checked = 0;
+  for (const d of groups.values()) {
+    const st = sty.get(d.k), o = st && st.ops.get(d.op);
+    const issue = (o && o.issue) || (st && st.issue) || (d.full && fin.get(d.k)) || 0;
+    if (!(issue > 0)) { unmatched.add(d.style || d.name); continue; }
     checked++;
-    const done = sum(before, c), total = done + add;
-    if (total > c.issue) over.push({ row: c.row, pi: c.raw.pi, issue: c.issue, buyer: c.raw.buyer, style: c.raw.style, product: c.raw.product,
-      line: c.raw.line, op: c.raw.op, opNo: c.raw.opNo, already: done, now: add, total, check: c.issue - total });
+    const done = before.reduce((a, b) => a + (b.k === d.k && b.op === d.op ? b.pcs : 0), 0), total = done + d.pcs;
+    if (total > issue + 1e-9) over.push({ row: o ? o.row : st ? st.row : 0, pi: (o && o.pi) || (st && st.pi) || '', issue, buyer: d.buyer, style: d.style,
+      product: d.product, line: d.line, op: (o && o.op) || d.name, opNo: (o && o.opNo) || d.opNo, already: done, now: d.pcs, total, check: issue - total });
   }
-  // Is Buyer + Style ki rows system check me hain par ye operation (ya line man) nahi mila — check nahi hua (sirf batate hain)
-  const sameStyle = (c, d) => ['buyer', 'style'].every(f => !c.key[f] || c.key[f] === d[f]);
-  const unmatched = [...new Set(now.filter(d => ctl.some(c => sameStyle(c, d)) && !ctl.some(c => hit(c, d))).map(d => d.name))];
-  return { checked, over, unmatched, bal };
-}
-
-// ── Balance check — "FINAL ISSUE & RECEIVED DEMO" tab (Harsh, 10 Dec 2026) ──
-// Tab mahine-waar hai: pichhle mahine ka BALANCE QTY + is mahine ki ACTUAL ISSUE QTY − RECEIVED QTY = BALANCE QTY
-// ("CURRENT MONTH'S DATA - DECEMBER 2026" wala block; mahina badle to naya block apne aap liya jaata hai).
-// Voucher bhejne se PEHLE: is entry ki RECEIVED QTY (Σ TOTAL AMOUNT ÷ TOTAL RATE — ALL LINE DATA ENTRY ke RECEIVED QTY
-// khaane jaisa) us Buyer + Style (+ Product Name + Line Man + Size, jo tab me bhare hon) ke bache BALANCE QTY se zyada
-// ho to KUCH NAHI likhte. Is mahine app se pehle bhari entries agar sheet ke RECEIVED QTY me abhi nahi judi hon to wo
-// bhi ghatti hain (sheet ka RECEIVED QTY ya app ki entries — jo zyada ho), taaki wahi balance do baar na bhar jaaye.
-// ACTUAL ISSUE QTY khaali wali row check nahi karti; style tab me na mile to check nahi (success message me batate hain).
-const KP_BAL_TAB = 'FINAL ISSUE & RECEIVED DEMO';
-const KP_BAL_F = ['buyer', 'style', 'product', 'line', 'size'];
-const KP_MON = ['JANUARY', 'FEBRUARY', 'MARCH', 'APRIL', 'MAY', 'JUNE', 'JULY', 'AUGUST', 'SEPTEMBER', 'OCTOBER', 'NOVEMBER', 'DECEMBER'];
-const kpBalNone = () => ({ checked: 0, over: [], unmatched: [] });
-const kpBalTab = props => props.find(p => kpNorm(p.title) === KP_BAL_TAB) || props.find(p => kpNorm(p.title).startsWith('FINAL ISSUE'));
-// date (dd/mm/yyyy text, Sheets ka date number, ya "yyyy-mm-dd …") -> "yyyy-mm" ('' = pata nahi)
-function kpYM(v) {
-  if (typeof v === 'number' && v > 20000 && v < 80000) return new Date(Math.round((v - 25569) * 864e5)).toISOString().slice(0, 7);
-  const t = String(v == null ? '' : v).trim(); let m;
-  if ((m = /^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/.exec(t))) return `${m[3]}-${m[2].padStart(2, '0')}`;
-  if ((m = /^(\d{4})-(\d{2})-\d{2}/.exec(t))) return `${m[1]}-${m[2]}`;
-  return '';
-}
-function kpBalanceCheck(fv, dv, rows) {
-  const none = kpBalNone(), r2 = n => Math.round(n * 100) / 100;
-  const s = (row, i) => i < 0 ? '' : String((row || [])[i] == null ? '' : row[i]).trim();
-  const isNum = v => typeof v === 'number' || /^-?\d+(\.\d+)?$/.test(String(v == null ? '' : v).trim());
-  const fh = fv.findIndex((row, i) => i < 10 && (row || []).some(c => kpNorm(c) === 'BALANCE QTY'));
-  const dh = dv.findIndex((row, i) => i < 8 && (row || []).some(c => kpNorm(c) === 'KARIGER NAME'));
-  if (fh < 0 || dh < 0) return none;
-  const H = fv[fh].map(kpNorm), DH = dv[dh].map(kpNorm);
-  // Is mahine ka block: heading se upar "CURRENT MONTH…" jis khaane se shuru (merged cell ki value pehle khaane me)
-  let cur = -1, label = '';
-  for (let r = 0; r < fh && cur < 0; r++) (fv[r] || []).forEach((c, j) => { if (cur < 0 && /CURRENT MONTH/.test(kpNorm(c))) { cur = j; label = String(c).trim(); } });
-  const after = (name, from, to) => H.findIndex((h, i) => i >= from && i <= to && h === name);
-  const lastBefore = (name, to) => { for (let i = to - 1; i >= 0; i--) if (H[i] === name) return i; return -1; };
-  const bal = cur >= 0 ? after('BALANCE QTY', cur, H.length) : H.lastIndexOf('BALANCE QTY');
-  if (bal < 0) return none;
-  const from = cur >= 0 ? cur : lastBefore('BALANCE QTY', bal) + 1;
-  const F = { issue: after('ACTUAL ISSUE QTY', from, bal), recv: after('RECEIVED QTY', from, bal), prev: lastBefore('BALANCE QTY', from) };
-  const mm = new RegExp('(' + KP_MON.join('|') + ')\\W*(\\d{4})').exec(kpNorm(label));
-  const ym = mm ? `${mm[2]}-${String(KP_MON.indexOf(mm[1]) + 1).padStart(2, '0')}` : '';
-  const hi = (...n) => H.findIndex(h => n.includes(h)), di = (...n) => DH.findIndex(h => n.includes(h));
-  const K = { sno: H.findIndex(h => /^S\W*NO\b/.test(h)), pi: H.findIndex(h => /^PI\W*NO/.test(h)), buyer: hi('BUYER NAME', 'BUYER'), style: hi('STYLE'),
-    size: hi('SIZE'), product: hi('PRODUCT NAME', 'PRODUCT'), line: hi('LINE MAN', 'LINEMAN') };
-  const issueCols = H.map((h, i) => h === 'ACTUAL ISSUE QTY' ? i : -1).filter(i => i >= 0);
-  const ctl = [];
-  fv.slice(fh + 1).forEach((row, i) => {
-    const raw = {}; Object.keys(K).forEach(k => { raw[k] = s(row, K[k]); });
-    if (!raw.style || !issueCols.some(j => s(row, j) !== '') || !isNum((row || [])[bal])) return;
-    const key = {}; KP_BAL_F.forEach(k => { key[k] = kpKey(raw[k]); });
-    const num = j => j < 0 ? 0 : kpNum(s(row, j));
-    ctl.push({ row: fh + 2 + i, raw, key, prev: num(F.prev), issue: num(F.issue), recv: num(F.recv), bal: num(bal) });
-  });
-  if (!ctl.length) return none;
-  const rec = g => { const amt = kpNum(g('amt')), rate = kpNum(g('rate'));
-    return { buyer: kpKey(g('buyer')), style: kpKey(g('style')), product: kpKey(g('product')), line: kpKey(g('line')), size: kpKey(g('size')),
-      name: [g('buyer'), g('style')].filter(Boolean).join(' '), recv: amt && rate > 0 ? amt / rate : 0 }; };
-  const D = { buyer: di('BUYER NAME', 'BUYER'), style: di('STYLE'), product: di('PRODUCT NAME'), line: di('LINE MAN'), size: di('SIZE'),
-    amt: di('TOTAL AMOUNT'), rate: di('TOTAL RATE'), date: di('ISSUE DATE'), saved: di('SAVED ON') };
-  // app se pehle bhari entries — sirf is mahine ki (ISSUE DATE, na ho to SAVED ON; dono na samjhe to gin lo)
-  const before = dv.slice(dh + 1).filter(row => !ym || (kpYM((row || [])[D.date]) || kpYM((row || [])[D.saved]) || ym) === ym)
-    .map(row => rec(k => s(row, D[k]))).filter(d => d.style && d.recv);
-  const NK = { buyer: 'BUYER NAME', style: 'STYLE', product: 'PRODUCT NAME', line: 'LINE MAN', size: 'SIZE', amt: 'TOTAL AMOUNT', rate: 'TOTAL RATE' };
-  const now = rows.map(x => rec(k => String(x[NK[k]] == null ? '' : x[NK[k]]).trim())).filter(d => d.style && d.recv);
-  const hit = (c, d) => KP_BAL_F.every(f => !c.key[f] || c.key[f] === d[f]);
-  const groups = new Map(), unmatched = new Set();
-  for (const d of now) {
-    const cs = ctl.filter(c => hit(c, d));
-    if (!cs.length) { unmatched.add(d.name); continue; }
-    const g = cs.map(c => c.row).join(',');
-    if (!groups.has(g)) groups.set(g, { cs, add: 0 });
-    groups.get(g).add += d.recv;
-  }
-  const over = [];
-  for (const { cs, add } of groups.values()) {
-    const sum = k => cs.reduce((a, c) => a + c[k], 0), x = cs[0].raw;
-    const sheetRecv = sum('recv'), balance = sum('bal');
-    const app = before.filter(d => cs.some(c => hit(c, d))).reduce((a, d) => a + d.recv, 0);
-    const notIn = Math.max(0, app - sheetRecv);            // app se bhara, par sheet ke RECEIVED QTY me abhi nahi juda
-    const left = balance - notIn;
-    if (add > left + 0.005) over.push({ rows: cs.map(c => c.row), sno: x.sno, pi: x.pi, buyer: x.buyer, style: x.style, product: x.product,
-      line: x.line, size: x.size, month: label, prev: r2(sum('prev')), issue: r2(sum('issue')), recv: r2(sheetRecv), balance: r2(balance),
-      app: r2(app), notIn: r2(notIn), left: r2(left), now: r2(add), extra: r2(add - left) });
-  }
-  return { checked: groups.size, over, unmatched: [...unmatched] };
+  return { checked, over, unmatched: [...unmatched] };
 }
 
 // Sheet me likho. api = Google Sheets client (alag parameter taaki bina internet ke bhi test ho sake)
@@ -6616,14 +6553,11 @@ async function kpWrite(api, rows, sheetId) {
   const tabProp = (meta.data.sheets || []).map(s => s.properties).find(p => kpNorm(p.title) === kpNorm(KP_TAB));
   if (!tabProp) throw new Error(`Tab "${KP_TAB}" not found in the sheet. Tabs: ${(meta.data.sheets || []).map(s => '"' + s.properties.title + '"').join(', ')}`);
   const tab = tabProp.title;
-  // Pehle qty check (system check tab) — zyada ho to yahin ruk jaao, sheet me kuch nahi likha jaata
+  // Pehle qty check (OPREATION CHECK SHEET tab) — zyada ho to yahin ruk jaao, sheet me kuch nahi likha jaata
   const qc = await kpQtyCheck(api, sid, (meta.data.sheets || []).map(s => s.properties), rows);
-  if (qc.over.length || qc.bal.over.length) {
-    const why = [];
-    if (qc.over.length) why.push(`NO OF PCS is more than the ACTUAL ISSUE QTY (system check tab) for ${qc.over.length} operation(s)`);
-    if (qc.bal.over.length) why.push(`RECEIVED QTY is more than the BALANCE QTY (FINAL ISSUE & RECEIVED tab) for ${qc.bal.over.length} style(s)`);
-    const e = new Error(why.join(' · ') + ' — nothing was sent');
-    e.qtyOver = qc.over; e.balOver = qc.bal.over; throw e;
+  if (qc.over.length) {
+    const e = new Error(`NO OF PCS is more than the ACTUAL ISSUE QTY (OPREATION CHECK SHEET tab) for ${qc.over.length} operation(s) — nothing was sent`);
+    e.qtyOver = qc.over; throw e;
   }
   const top = (await api.spreadsheets.values.get({ spreadsheetId: sid, range: `'${tab}'!A1:AZ8` })).data.values || [];
   let hr = top.findIndex(r => (r || []).some(c => kpNorm(c) === 'KARIGER NAME'));
@@ -6663,8 +6597,7 @@ async function kpWrite(api, rows, sheetId) {
     { appendDimension: { sheetId: tabProp.sheetId, dimension: 'ROWS', length: last - rowCount } }] } });
   const range = `'${tab}'!A${first}:${lastL}${last}`;
   await api.spreadsheets.values.update({ spreadsheetId: sid, range, valueInputOption: 'RAW', requestBody: { values } });
-  return { added: rows.length, newColumns: need, updatedRange: range, qtyChecked: qc.checked, qtyUnmatched: qc.unmatched,
-    balChecked: qc.bal.checked, balUnmatched: qc.bal.unmatched };
+  return { added: rows.length, newColumns: need, updatedRange: range, qtyChecked: qc.checked, qtyUnmatched: qc.unmatched };
 }
 
 // ── KARIGER PAYMENT VOUCHER .xlsx file me seedha likhna (Harsh, 21 Oct 2026) ──
@@ -6965,7 +6898,7 @@ app.post('/api/ratelist/gsheet', requireAuth, requireRateListEdit, async (req, r
       : await kpWrite(await getSheetsClient(['https://www.googleapis.com/auth/spreadsheets']), rows);
     res.json({ success: true, ...r, url: `https://docs.google.com/spreadsheets/d/${KP_SHEET_ID}/edit?gid=${KP_GID}#gid=${KP_GID}` });
   } catch (err) {
-    if (err.qtyOver || err.balOver) return res.status(409).json({ error: err.message, qtyOver: err.qtyOver || [], balOver: err.balOver || [] });   // qty / balance check — kuch nahi likha
+    if (err.qtyOver) return res.status(409).json({ error: err.message, qtyOver: err.qtyOver });   // qty check (OPREATION CHECK SHEET) — kuch nahi likha
     console.error('Kariger sheet write FAILED:', err.message);
     res.status(500).json({ error: err.message });
   }

@@ -21190,48 +21190,27 @@ async function gsSend() {
   const b = document.getElementById('gsSendBtn'); if (b) { b.disabled = true; b.textContent = '⏳ Sending…'; }
   const r = await api('/api/ratelist/gsheet', 'POST', { head: H, ops, totalRate: _gs.ops.reduce((n, o) => n + rlNum(o.rate), 0) });
   if (b) { b.disabled = false; b.textContent = '📤 Send to Google Sheet'; }
-  // issue qty / balance qty se zyada — kuch nahi gaya, form waisa hi
-  if (r && ((r.qtyOver && r.qtyOver.length) || (r.balOver && r.balOver.length))) { gsQtyOverShow(r.qtyOver || [], r.balOver || []); return; }
+  if (r && r.qtyOver && r.qtyOver.length) { gsQtyOverShow(r.qtyOver); return; }   // issue qty se zyada — kuch nahi gaya, form waisa hi
   if (!r || r.error) { alert((r && r.error) || 'Could not send'); return; }
   _gs.sent += r.added || 0; if (r.url) _gs.url = r.url;
-  const um = r.qtyUnmatched || [], bu = r.balUnmatched || [];
-  const few = a => a.slice(0, 3).join(', ') + (a.length > 3 ? ' +' + (a.length - 3) + ' more' : '');
+  const um = r.qtyUnmatched || [];
   showToast(`✅ ${r.added} row(s) added to the Google Sheet` + (r.newColumns && r.newColumns.length ? ` · new columns: ${r.newColumns.join(', ')}` : '')
-    + (um.length ? ` · ⚠ Qty not checked (not in the system check tab): ${few(um)}` : '')
-    + (bu.length ? ` · ⚠ Balance not checked (not in the FINAL ISSUE & RECEIVED tab): ${few(bu)}` : ''),
-    'success', um.length || bu.length ? 8000 : 3000);
+    + (um.length ? ` · ⚠ Qty not checked (no ACTUAL ISSUE QTY in the OPREATION CHECK SHEET): ${um.slice(0, 3).join(', ')}${um.length > 3 ? ' +' + (um.length - 3) + ' more' : ''}` : ''),
+    'success', um.length ? 8000 : 3000);
   // Bhej diya to form apne aap khaali — agla voucher naye (blank) page se (20 Nov 2026)
   gsReset(); gsRender();
 }
-// NO OF PCS > ACTUAL ISSUE QTY ("system check" tab) — server ne kuch nahi likha. system check ki poori heading
-// ke saath popup, aur har operation ke neeche saaf line: issue kitni thi, kitne pehle bhare, ab kitne (Harsh, 10 Dec 2026)
-// bal = RECEIVED QTY > BALANCE QTY ("FINAL ISSUE & RECEIVED" tab) — usi popup me alag table, tab ki heading ke saath
-function gsQtyOverShow(list, bal) {
-  bal = bal || [];
+// NO OF PCS > ACTUAL ISSUE QTY ("OPREATION CHECK SHEET" tab, 11 Dec 2026; pehle "system check") — server ne kuch nahi
+// likha. Tab ki poori heading ke saath popup, aur har operation ke neeche saaf line: issue kitni thi, kitne pehle bhare,
+// ab kitne, aur kitne aur bhar sakte hain (Harsh, 10 Dec 2026)
+function gsQtyOverShow(list) {
   let m = document.getElementById('gsQtyModal');
   if (!m) { m = document.createElement('div'); m.className = 'modal-overlay'; m.id = 'gsQtyModal'; document.body.appendChild(m); }
   const n = v => (Number(v) || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 }), e = v => escapeHtml(String(v == null ? '' : v)), d = v => e(v) || '—';
-  const H = ['PI# NO', 'ACTUAL ISSUE QTY', 'BUYER', 'STYLE', 'PRODUCT NAME', 'LINE MAN', 'OPERATION', 'OPERATION NO', 'ALREADY ENTERED', 'THIS ENTRY', 'NEW TOTAL', 'QTY CHECK'];
-  const red = 'color:#b91c1c;font-weight:700', td = 'padding:8px 10px', th = 'text-align:left;padding:8px 10px;background:#f1f5f9;position:sticky;top:0';
-  const mon = String((bal[0] || {}).month || '').replace(/^.*?-\s*/, '');   // "CURRENT MONTH’S DATA - DECEMBER 2026" -> "DECEMBER 2026"
-  const BH = ['S.NO', 'PI# NO', 'BUYER NAME', 'STYLE', 'PRODUCT NAME', 'LINE MAN', 'PREVIOUS BALANCE QTY', 'ACTUAL ISSUE QTY' + (mon ? ' (' + mon + ')' : ''),
-    'RECEIVED QTY', 'BALANCE QTY', 'THIS ENTRY (RECEIVED QTY)', 'EXTRA'];
-  const balHtml = !bal.length ? '' : `
-    ${list.length ? '<div style="font-size:14px;font-weight:700;color:#b91c1c;margin:16px 0 4px">Received qty is more than the Balance Qty</div>' : ''}
-    <div style="font-size:12.5px;color:#475569;margin:0 0 8px">Checked against the <b>FINAL ISSUE &amp; RECEIVED</b> tab${mon ? ' (' + e(mon) + ')' : ''}. This entry's received qty = TOTAL AMOUNT ÷ TOTAL RATE (same as the RECEIVED QTY column in ALL LINE DATA ENTRY).</div>
-    <div style="overflow:auto;max-height:${list.length ? '30vh' : '62vh'}"><table class="own-tbl" style="font-size:12.5px;white-space:nowrap">
-      <thead><tr>${BH.map(h => `<th style="${th}">${h}</th>`).join('')}</tr></thead>
-      <tbody>${bal.map(x => `<tr style="border-top:1px solid #e2e8f0">
-        <td style="${td}">${d(x.sno)}</td><td style="${td}">${d(x.pi)}</td><td style="${td}">${d(x.buyer)}</td><td style="${td};font-weight:700">${d(x.style)}</td>
-        <td style="${td}">${d(x.product)}</td><td style="${td}">${d(x.line)}</td><td style="${td};text-align:right">${n(x.prev)}</td>
-        <td style="${td};text-align:right">${n(x.issue)}</td><td style="${td};text-align:right">${n(x.recv)}</td>
-        <td style="${td};text-align:right;font-weight:700">${n(x.balance)}</td><td style="${td};text-align:right;${red}">${n(x.now)}</td><td style="${td};text-align:right;${red}">${n(x.extra)}</td></tr>
-        <tr><td colspan="${BH.length}" style="padding:0 10px 9px;${red};font-size:12px;font-weight:600">Balance qty is ${n(x.balance)}${
-          x.notIn > 0 ? ` − ${n(x.notIn)} already entered from the app this month (not yet in RECEIVED QTY) = ${n(x.left)} left` : ''} — this entry is ${n(x.now)} (${n(x.extra)} extra). ${
-          x.left > 0 ? 'You can enter at most ' + n(x.left) + ' more.' : 'No more can be entered for this style.'}</td></tr>`).join('')}</tbody></table></div>`;
-  const qtyHtml = !list.length ? '' : `
-    ${bal.length ? '<div style="font-size:14px;font-weight:700;color:#b91c1c;margin:0 0 4px">NO OF PCS is more than the Actual Issue Qty</div>' : ''}
-    <div style="overflow:auto;max-height:${bal.length ? '30vh' : '62vh'}"><table class="own-tbl" style="font-size:12.5px;white-space:nowrap">
+  const H = ['PI# NO', 'ACTUAL ISSUE QTY', 'BUYER', 'STYLE', 'PRODUCT NAME', 'LINE MAN', 'OPERATION', 'OPERATION NO', '(SUM) NO OF PCS', 'THIS ENTRY', 'NEW TOTAL', 'QTY CHECK'];
+  const red = 'color:#b91c1c;font-weight:700';
+  const qtyHtml = `
+    <div style="overflow:auto;max-height:62vh"><table class="own-tbl" style="font-size:12.5px;white-space:nowrap">
       <thead><tr>${H.map(h => `<th style="text-align:left;padding:8px 10px;background:#f1f5f9;position:sticky;top:0">${h}</th>`).join('')}</tr></thead>
       <tbody>${list.map(x => `<tr style="border-top:1px solid #e2e8f0">
         <td style="padding:8px 10px">${d(x.pi)}</td><td style="padding:8px 10px;text-align:right;font-weight:700">${n(x.issue)}</td>
@@ -21241,15 +21220,10 @@ function gsQtyOverShow(list, bal) {
         <td style="padding:8px 10px;text-align:right;${red}">${n(x.total)}</td><td style="padding:8px 10px;text-align:right;${red}">${n(x.check)}</td></tr>
         <tr><td colspan="${H.length}" style="padding:0 10px 9px;${red};font-size:12px;font-weight:600">Issue qty was ${n(x.issue)} — ${n(x.already)} already entered + ${n(x.now)} now = ${n(x.total)} (${n(x.total - x.issue)} extra). ${
           x.issue - x.already > 0 ? 'You can enter at most ' + n(x.issue - x.already) + ' more.' : 'No more pcs can be entered for this operation.'}</td></tr>`).join('')}</tbody></table></div>`;
-  const title = list.length && bal.length ? '⚠ This entry is more than the sheet allows'
-    : list.length ? '⚠ NO OF PCS is more than the Actual Issue Qty' : '⚠ Received qty is more than the Balance Qty';
-  const sub = list.length && bal.length ? 'Checked against the <b>system check</b> and <b>FINAL ISSUE &amp; RECEIVED</b> tabs of the Google Sheet. <b>Nothing was sent</b> — correct NO OF PCS and send again.'
-    : list.length ? `Checked against the <b>system check</b> tab of the Google Sheet. <b>Nothing was sent</b> — correct NO OF PCS for ${list.length === 1 ? 'this operation' : 'these operations'} and send again.`
-    : '<b>Nothing was sent</b> — reduce NO OF PCS so the received qty stays within the balance, and send again.';
   m.innerHTML = `<div class="modal" style="width:auto;max-width:96vw">
-    <div style="font-size:17px;font-weight:700;color:#b91c1c">${title}</div>
-    <div style="font-size:13px;color:#475569;margin:6px 0 12px">${sub}</div>
-    ${qtyHtml}${balHtml}
+    <div style="font-size:17px;font-weight:700;color:#b91c1c">⚠ NO OF PCS is more than the Actual Issue Qty</div>
+    <div style="font-size:13px;color:#475569;margin:6px 0 12px">Checked against the <b>OPREATION CHECK SHEET</b> tab of the Google Sheet (ACTUAL ISSUE QTY − (SUM) NO OF PCS already entered). <b>Nothing was sent</b> — correct NO OF PCS for ${list.length === 1 ? 'this operation' : 'these operations'} and send again.</div>
+    ${qtyHtml}
     <div style="margin-top:14px;text-align:right"><button class="btn btn-primary" onclick="closeModal('gsQtyModal')">OK</button></div></div>`;
   m.classList.add('open');
 }
