@@ -1449,7 +1449,7 @@ app.get('/api/notifications', requireAuth, async (req, res) => {
     // null = sheet abhi nahi padh paaye (tab browser purani yaad rakhta hai, dobara nahi bajta)
     let production = [];
     try {
-      if (await pms2NotifyAllowed(uid, req.session.role)) {
+      if (await pms2NotifyAllowed(uid)) {
         const from = new Date(Date.now() + 330 * 60000 - (PMS2_DONE_DAYS - 1) * 86400000).toISOString().slice(0, 10);
         production = (await pms2DoneLoad()).filter(x => x.at.slice(0, 10) >= from).slice(0, 150);
       }
@@ -6086,7 +6086,7 @@ app.get('/api/production/pms', requireAuth, requireAdmin, async (req, res) => {
 // "Style-wise aur PI-wise: Full Kitting, Cutting, Stitching complete ho to notification".
 // Kisi PI ki (ya PI ke andar ek Style ki) SAARI rows me us step ki Actual Date bhar
 // jaaye to wo step complete. Cancel wali rows ginti me nahi. Bell me 3 din (aaj +
-// pichhle 2) tak dikhta hai. Admin + is PMS FMS ke saare doers ko.
+// pichhle 2) tak dikhta hai. Sirf is PMS FMS ke doers ko (admin ko nahi).
 const PMS2_DONE_STEPS = [
   { k: 'kitcut',    act: 'V',  st: 'X',  label: 'Full Kitting for Cutting' },
   { k: 'cut',       act: 'AA', st: 'AC', label: 'Cutting + Bundling' },
@@ -6160,9 +6160,10 @@ async function pms2DoneLoad() {
   return _pms2DoneBusy;
 }
 
-// Ye notification kise milein: admin + is PMS sheet wali FMS ke kisi bhi step ka doer
-async function pms2NotifyAllowed(uid, role) {
-  if (role === 'admin') return true;
+// Ye notification kise milein: SIRF is PMS sheet wali FMS ke kisi step ka doer.
+// Admin ko sirf admin hone se nahi milti (Harsh, 15 Dec 2026) — admin khud us FMS
+// ke kisi step ka doer ho tabhi.
+async function pms2NotifyAllowed(uid) {
   const [sheets] = await db.query('SELECT id, sheet_id FROM fms_sheets');
   // FMS list abhi load hi nahi hui (Google busy) — "nahi" mat bolo, warna browser
   // purane update bhool kar list wapas aane par dobara ghanti bajata
