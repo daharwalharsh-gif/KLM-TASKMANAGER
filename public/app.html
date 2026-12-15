@@ -742,6 +742,11 @@ tbody tr:last-child td{border-bottom:none;}
       <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
       <span class="nav-label-text">Voucher Dashboard</span>
     </div>
+    <!-- Notebook — har user ki apni notebook: task (tick box + date) aur note (Harsh, 15 Dec 2026) -->
+    <div class="nav-item" id="nav-notebook" onclick="navigate('notebook',this)">
+      <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
+      <span class="nav-label-text">Notebook</span>
+    </div>
     <div class="nav-item" id="nav-department" onclick="navigate('department',this)">
       <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/></svg>
       <span class="nav-label-text">Department</span>
@@ -2335,6 +2340,141 @@ tbody tr:last-child td{border-bottom:none;}
 
     <!-- ── PENDING / COMPLETED LIST ── -->
     <div id="rlListWrap" style="display:none"></div>
+  </div>
+
+  <!-- ── NOTEBOOK — har user ki apni notebook: Task (tick box + date) / Note (Harsh, 15 Dec 2026) ── -->
+  <style>
+    .nb-wrap{max-width:900px}
+    .nb-count{font-size:12.5px;font-weight:600;color:#64748b}
+    .nb-private{font-size:12px;color:#94a3b8;margin:-12px 0 14px}
+    .nb-composer{background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(15,23,42,.05);margin-bottom:16px;transition:border-color .15s,box-shadow .15s}
+    .nb-composer:focus-within{border-color:#93c5fd;box-shadow:0 0 0 3px rgba(59,130,246,.12)}
+    .nb-kind{display:inline-flex;gap:3px;background:#f1f5f9;padding:3px;border-radius:9px;margin-bottom:10px}
+    .nb-kind-btn{border:none;background:none;padding:6px 12px;border-radius:7px;font:600 12.5px 'Inter',sans-serif;color:#64748b;cursor:pointer}
+    .nb-kind-btn.active{background:#fff;color:#1e293b;box-shadow:0 1px 2px rgba(0,0,0,.1)}
+    .nb-input{display:block;width:100%;border:none;outline:none;resize:none;font:15px/1.5 'Inter',sans-serif;color:#1e293b;background:transparent;padding:4px 2px;max-height:320px;overflow-y:auto}
+    .nb-comp-row{display:flex;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap;border-top:1px dashed #e2e8f0;padding-top:10px}
+    .nb-date{display:inline-flex;align-items:center;gap:6px;border:1.5px solid #e2e8f0;border-radius:8px;padding:4px 8px;font-size:13px;background:#fff;cursor:pointer}
+    .nb-date input{border:none;outline:none;font:500 13px 'Inter',sans-serif;color:#1e293b;background:transparent;min-width:0}
+    .nb-quick{border:1px solid #e2e8f0;background:#f8fafc;border-radius:999px;padding:5px 11px;font:600 12px 'Inter',sans-serif;color:#475569;cursor:pointer}
+    .nb-quick:hover{border-color:#3b82f6;color:#1d4ed8}
+    .nb-add{margin-left:auto;justify-content:center}
+    .nb-hint{font-size:11px;color:#94a3b8;margin-top:6px}
+    .nb-bar{display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+    .nb-chips{display:flex;gap:6px;flex-wrap:wrap;flex:1}
+    .nb-chip{border:1px solid #e2e8f0;background:#fff;border-radius:999px;padding:6px 12px;font:600 12.5px 'Inter',sans-serif;color:#475569;cursor:pointer;white-space:nowrap;flex-shrink:0}
+    .nb-chip span{margin-left:5px;color:#94a3b8;font-weight:700}
+    .nb-chip.red span{color:#dc2626}
+    .nb-chip.active{background:#1e293b;border-color:#1e293b;color:#fff}
+    .nb-chip.active span{color:#cbd5e1}
+    .nb-search{border:1.5px solid #e2e8f0;border-radius:8px;padding:7px 10px;font:13px 'Inter',sans-serif;min-width:200px;outline:none;background:#fff}
+    .nb-search:focus{border-color:#93c5fd}
+    .nb-group{margin-bottom:14px}
+    .nb-gh{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:.04em;padding:4px 4px 7px}
+    .nb-gh span{background:#e2e8f0;color:#475569;border-radius:999px;padding:1px 8px;font-size:11px;letter-spacing:0}
+    .nb-gh.over{color:#dc2626}.nb-gh.today{color:#ea580c}.nb-gh.pin{color:#7c3aed}.nb-gh.done{color:#16a34a}
+    .nb-gh.toggle{cursor:pointer;user-select:none}
+    .nb-item{display:flex;align-items:flex-start;gap:12px;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:12px 14px;margin-bottom:8px;transition:box-shadow .15s,border-color .15s}
+    .nb-item:hover{border-color:#cbd5e1;box-shadow:0 2px 8px rgba(15,23,42,.06)}
+    .nb-note{background:#fffbeb;border-color:#fde68a}
+    .nb-check{flex-shrink:0;width:22px;height:22px;margin-top:1px;border:2px solid #94a3b8;border-radius:6px;background:#fff;cursor:pointer;display:grid;place-items:center;padding:0;color:transparent;transition:all .15s}
+    .nb-check svg{width:14px;height:14px}
+    .nb-check:hover{border-color:#16a34a;color:#86efac}
+    .nb-done .nb-check{background:#16a34a;border-color:#16a34a;color:#fff}
+    .nb-note .nb-check{border-color:#d9a514}
+    .nb-kindtag{color:#b45309}
+    .nb-complete{margin-left:auto;border:1px solid #bbf7d0;background:#f0fdf4;color:#15803d;border-radius:999px;padding:3px 11px;font:700 11.5px 'Inter',sans-serif;cursor:pointer;white-space:nowrap;transition:all .15s}
+    .nb-complete:hover{background:#16a34a;border-color:#16a34a;color:#fff}
+    .nb-complete.undo{border-color:#e2e8f0;background:#f8fafc;color:#475569}
+    .nb-complete.undo:hover{background:#475569;border-color:#475569;color:#fff}
+    .nb-owner{color:#475569;overflow-wrap:anywhere;min-width:0}
+    .nb-ro .nb-body{cursor:default}
+    .nb-check.ro{cursor:default}
+    .nb-check.ro:hover{border-color:#94a3b8;color:transparent}
+    .nb-done .nb-check.ro:hover{border-color:#16a34a;color:#fff}
+    .nb-whobar{display:flex;align-items:center;gap:8px;margin-bottom:10px;font-size:13px;font-weight:600;color:#475569}
+    .nb-who{border:1.5px solid #e2e8f0;border-radius:8px;padding:7px 10px;font:600 13px 'Inter',sans-serif;color:#1e293b;background:#fff;outline:none;max-width:420px;min-width:0;flex:0 1 auto;cursor:pointer}
+    .nb-who:focus{border-color:#93c5fd}
+    .nb-body{flex:1;min-width:0;cursor:text}
+    .nb-text{font-size:14.5px;line-height:1.5;color:#1e293b;white-space:pre-wrap;word-break:break-word}
+    .nb-text a{color:#1d4ed8;text-decoration:underline}
+    .nb-done .nb-text{color:#94a3b8;text-decoration:line-through}
+    .nb-meta{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;margin-top:5px;font-size:12px;font-weight:600;color:#64748b}
+    .nb-due.over{color:#dc2626}.nb-due.today{color:#ea580c}
+    .nb-pinned{color:#7c3aed}.nb-doneat{color:#16a34a}
+    .nb-acts{display:flex;gap:2px;opacity:.45;transition:opacity .15s;flex-shrink:0}
+    .nb-item:hover .nb-acts,.nb-item:focus-within .nb-acts{opacity:1}
+    .nb-act{border:none;background:none;width:30px;height:30px;border-radius:8px;cursor:pointer;font-size:14px;display:grid;place-items:center;padding:0}
+    .nb-act:hover{background:#f1f5f9}.nb-act.on{background:#ede9fe}.nb-del:hover{background:#fee2e2}
+    .nb-editing{border-color:#93c5fd;box-shadow:0 0 0 3px rgba(59,130,246,.12)}
+    .nb-editing:hover{border-color:#93c5fd}
+    .nb-ed{flex:1;min-width:0}
+    .nb-ed .nb-kind{margin-bottom:6px}
+    .nb-ed .nb-comp-row{margin-top:8px}
+    .nb-empty{background:#fff;border:1px dashed #cbd5e1;border-radius:12px;padding:30px 16px;text-align:center;color:#64748b;font-size:13.5px;line-height:1.6}
+    .nb-flash{animation:nbFlash 1.4s ease}
+    @keyframes nbFlash{from{background:#dbeafe;border-color:#93c5fd}}
+    @media (hover:none){.nb-acts{opacity:1}.nb-hint{display:none}}
+    @media (max-width:768px){
+      .nb-composer{padding:12px}
+      .nb-input,.nb-date input,.nb-search,.nb-who{font-size:16px}
+      .nb-who{flex:1;max-width:none}
+      .nb-add{flex:1 0 100%;padding:11px;margin-left:0}
+      #nbComposer .nb-date{flex:1 1 100%;padding:7px 10px}
+      #nbComposer .nb-date input{flex:1}
+      #nbComposer .nb-quick{flex:1;padding:8px 6px;text-align:center}
+      .nb-bar{flex-direction:column;align-items:stretch}
+      .nb-chips{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding-bottom:2px}
+      .nb-chips::-webkit-scrollbar{display:none}
+      .nb-search{min-width:0;width:100%}
+      .nb-item{padding:12px 10px 12px 12px;gap:10px}
+      .nb-check{width:26px;height:26px;margin-top:0}
+      .nb-check svg{width:16px;height:16px}
+      .nb-act{width:32px;height:32px}
+      .nb-complete{padding:6px 13px;font-size:12.5px}
+      /* phone: date / email / Complete wali line poori chaudai me (pin-edit-delete ke neeche tak) */
+      .nb-item:not(.nb-editing){display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:0 10px;align-items:start}
+      .nb-item:not(.nb-editing) .nb-body{display:contents}
+      .nb-item:not(.nb-editing) .nb-check{grid-column:1;grid-row:1}
+      .nb-item:not(.nb-editing) .nb-text{grid-column:2;grid-row:1;align-self:center;min-height:26px;cursor:text}
+      .nb-item:not(.nb-editing) .nb-acts{grid-column:3;grid-row:1}
+      .nb-item:not(.nb-editing) .nb-meta{grid-column:2 / 4;grid-row:2;margin-top:4px}
+      .nb-ro .nb-text{grid-column:2 / 4 !important;cursor:default !important}
+      .nb-ed .nb-comp-row .btn{flex:1;justify-content:center;padding:10px}
+    }
+  </style>
+  <div id="page-notebook" class="page">
+    <div class="page-header">
+      <h2>Notebook</h2>
+      <span id="nbCount" class="nb-count"></span>
+    </div>
+    <div class="nb-private" id="nbPrivate">🔒 Only you and the admin can see your notebook.</div>
+    <div class="nb-wrap">
+      <div class="nb-composer" id="nbComposer">
+        <div class="nb-kind">
+          <button type="button" class="nb-kind-btn active" data-kind="task" onclick="nbSetKind('task')">☑ Task</button>
+          <button type="button" class="nb-kind-btn" data-kind="note" onclick="nbSetKind('note')">📝 Note</button>
+        </div>
+        <textarea id="nbText" class="nb-input" rows="1" placeholder="Add a task…" oninput="nbGrow(this)" onkeydown="nbKey(event)"></textarea>
+        <div class="nb-comp-row">
+          <label class="nb-date" title="Date"><span>📅</span><input type="date" id="nbDate" onchange="this.dataset.touched='1'"/></label>
+          <button type="button" class="nb-quick" onclick="nbQuickDate(0)">Today</button>
+          <button type="button" class="nb-quick" onclick="nbQuickDate(1)">Tomorrow</button>
+          <button type="button" class="nb-quick" onclick="nbQuickDate(null)">No date</button>
+          <button class="btn btn-primary nb-add" id="nbAddBtn" onclick="nbAdd()">+ Add</button>
+        </div>
+        <div class="nb-hint" id="nbHint">Enter = add · Shift + Enter = new line</div>
+      </div>
+      <div class="nb-whobar" id="nbWhoBar" style="display:none">
+        <span>👥 Showing</span>
+        <select id="nbWho" class="nb-who" onchange="nbSetWho(this.value)" title="Whose notes & tasks to show"></select>
+      </div>
+      <div class="nb-bar">
+        <div class="nb-chips" id="nbChips"></div>
+        <input type="search" id="nbSearch" class="nb-search" placeholder="🔍 Search notes & tasks…" oninput="nbRender()"/>
+      </div>
+      <div id="nbList"></div>
+    </div>
   </div>
 
   <!-- ── DEPARTMENT — company ke poster jaisi tables ── -->
@@ -4869,7 +5009,7 @@ function setMinDates() {
 // ══════════════════════════════════════════════════════
 // NAVIGATION
 // ══════════════════════════════════════════════════════
-const pageTitles = {dashboard:'Dashboard',owner:'Owner Dashboard',alltasks:'All Tasks',approvals:'Approvals',users:'Users',profile:'Profile',mis:'MIS Report',fms:'FMS Admin','fms-tasks':'FMS Tasks',scot:'SCOT Sheet',records:'Employee Records',leaves:'Leave Tracker',scheduler:'Time Scheduler',master:'Master Sheet',production:'Production Management',meca:'Meca Offline',catalogues:'Invincible Catalogues',forms:'Forms',department:'Department',ratelist:'Master Rate List',accounts:'Accounts Department',voucher:'Voucher Dashboard'};
+const pageTitles = {dashboard:'Dashboard',owner:'Owner Dashboard',alltasks:'All Tasks',approvals:'Approvals',users:'Users',profile:'Profile',mis:'MIS Report',fms:'FMS Admin','fms-tasks':'FMS Tasks',scot:'SCOT Sheet',records:'Employee Records',leaves:'Leave Tracker',scheduler:'Time Scheduler',master:'Master Sheet',production:'Production Management',meca:'Meca Offline',catalogues:'Invincible Catalogues',forms:'Forms',department:'Department',ratelist:'Master Rate List',accounts:'Accounts Department',voucher:'Voucher Dashboard',notebook:'Notebook'};
 
 // URL me page ka naam — /app/users, /app/mis … (Harsh, 30 Oct 2026). Refresh par wahi page
 // khulta hai aur browser ka Back / Forward pichhle page par le jaata hai.
@@ -4919,6 +5059,7 @@ function navigate(page, el, fromUrl) {
   if (page==='forms') loadFormsPage();
   if (page==='ratelist') openRateList();
   if (page==='department') loadDepartment();
+  if (page==='notebook') nbLoad();
   closeSidebar();   // mobile drawer band karo nav ke baad
   window.scrollTo(0,0);
 }
@@ -13008,6 +13149,7 @@ function buildMobileNav() {
     { page: 'mis',       label: 'MIS' },
     { page: 'fms',       label: 'FMS Admin' },
     { page: 'fms-tasks', label: 'FMS' },
+    { page: 'notebook',  label: 'Notebook' },
     { page: 'master',    label: 'Master' },
     { page: 'catalogues',label: 'Catalogues' },
     { page: 'leaves',    label: 'Leave' },
@@ -21226,6 +21368,292 @@ function gsQtyOverShow(list) {
     ${qtyHtml}
     <div style="margin-top:14px;text-align:right"><button class="btn btn-primary" onclick="closeModal('gsQtyModal')">OK</button></div></div>`;
   m.classList.add('open');
+}
+
+// ══════════════════════════════════════════════════════
+// NOTEBOOK — har user ki apni notebook (Harsh, 15 Dec 2026)
+// Task / Note = kuch bhi likho + date; dono par ✓ tick box aur "Complete" button. Har item par likhne wale ka email.
+// User ko sirf apni cheezein; admin ko sabki (upar "Showing" se kisi ek ki) — dusre ki cheez sirf dekhne ke liye.
+// Tick / pin turant screen par dikhta hai (server fail ho to wapas). Date ke hisaab se group: Pinned,
+// Overdue, Today, Tomorrow, aage ki dates, No date, pichhle notes; ho chuke item neeche "Completed" me.
+// ══════════════════════════════════════════════════════
+const _nb = { items: null, kind: 'task', filter: 'all', editing: null, draft: null, showDone: false, busy: false, hold: new Set(), all: false, who: 'all' };
+function nbMine(x) { return !!x && typeof ME !== 'undefined' && !!ME && String(x.user_id) === String(ME.id); }
+function nbWhoOk(x) { return _nb.who === 'all' || String(x.user_id) === String(_nb.who); }
+function nbSetWho(v) { _nb.who = v; if (_nb.editing) { _nb.editing = null; _nb.draft = null; } nbRender(); }
+const NB_CHECK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+function nbISO(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function nbToday(off) { const d = new Date(); d.setDate(d.getDate() + (off || 0)); return nbISO(d); }
+function nbDateLabel(iso, long) {
+  if (!iso) return '';
+  if (!long && iso === nbToday(0)) return 'Today';
+  if (!long && iso === nbToday(1)) return 'Tomorrow';
+  if (!long && iso === nbToday(-1)) return 'Yesterday';
+  const p = iso.split('-').map(Number), dt = new Date(p[0], p[1] - 1, p[2]);
+  const o = { weekday: 'short', day: 'numeric', month: 'short' };
+  if (p[0] !== new Date().getFullYear()) o.year = 'numeric';
+  return dt.toLocaleDateString('en-GB', o);
+}
+// Text safe + andar ke link (https://…) click karne layak (click par edit nahi khulta)
+function nbLinkify(t) {
+  return escapeHtml(t).replace(/(https?:\/\/[^\s<]*[^\s<.,;:!?)\]])/g,
+    '<a href="$1" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">$1</a>');
+}
+function nbGrow(el) { if (!el) return; el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight + 2, 320) + 'px'; }
+
+async function nbLoad() {
+  const box = document.getElementById('nbList');
+  if (!_nb.items) box.innerHTML = '<div class="nb-empty">⏳ Loading your notebook…</div>';
+  const dEl = document.getElementById('nbDate');
+  if (dEl && !dEl.dataset.touched) dEl.value = nbToday(0);      // date na chhui ho to aaj ki
+  nbSetKind(_nb.kind, true);
+  const r = await api('/api/notebook');
+  if (!r || r.error) {
+    if (!_nb.items) box.innerHTML = `<div class="nb-empty" style="color:#b91c1c">⚠️ ${escapeHtml((r && r.error) || 'Could not load the notebook')}<br><button class="btn btn-outline btn-sm" style="margin-top:10px" onclick="nbLoad()">Try again</button></div>`;
+    else showToast((r && r.error) || 'Could not refresh the notebook', 'error');
+    return;
+  }
+  _nb.items = r.items || [];
+  _nb.all = !!r.all;
+  if (!_nb.all) _nb.who = 'all';
+  document.getElementById('nbPrivate').textContent = _nb.all
+    ? "👁 As admin you can see everyone's notes & tasks. Others see only their own. You can change only yours."
+    : '🔒 Only you and the admin can see your notebook.';
+  document.getElementById('nbWhoBar').style.display = _nb.all ? 'flex' : 'none';
+  nbRender();
+}
+function nbSetKind(k, quiet) {
+  _nb.kind = k;
+  document.querySelectorAll('#nbComposer .nb-kind-btn').forEach(b => b.classList.toggle('active', b.dataset.kind === k));
+  const t = document.getElementById('nbText');
+  t.placeholder = k === 'task' ? 'Add a task… e.g. Call the fabric supplier' : 'Write a note…';
+  t.rows = k === 'note' ? 3 : 1; nbGrow(t);
+  document.getElementById('nbHint').textContent = k === 'task' ? 'Enter = add · Shift + Enter = new line' : 'Ctrl + Enter = add · Enter = new line';
+  if (!quiet) t.focus();
+}
+function nbQuickDate(off) {
+  const d = document.getElementById('nbDate');
+  d.value = off === null ? '' : nbToday(off); d.dataset.touched = '1';
+}
+function nbKey(e) {
+  if (e.key !== 'Enter' || e.isComposing) return;
+  const send = _nb.kind === 'task' ? !e.shiftKey : (e.ctrlKey || e.metaKey);
+  if (send) { e.preventDefault(); nbAdd(); }
+}
+async function nbAdd() {
+  if (_nb.busy) return;
+  const t = document.getElementById('nbText'), text = t.value.trim();
+  if (!text) { showToast('Write something first', 'error'); t.focus(); return; }
+  _nb.busy = true; const b = document.getElementById('nbAddBtn'); b.disabled = true;
+  const r = await api('/api/notebook', 'POST', { kind: _nb.kind, text, due_date: document.getElementById('nbDate').value || '' });
+  _nb.busy = false; b.disabled = false;
+  if (!r || r.error || !r.item) { showToast((r && r.error) || 'Could not save', 'error'); return; }
+  (_nb.items = _nb.items || []).push(r.item);
+  t.value = ''; nbGrow(t); t.focus();
+  if (!nbWhoOk(r.item)) _nb.who = 'all';               // admin kisi aur ki list dekh raha tha — apni nayi cheez dikhe
+  if (!nbPass(r.item, true)) _nb.filter = 'all';      // naya item jis filter me na dikhe (jaise "Done") — All par
+  nbRender(r.item.id);
+}
+// Filter + search
+function nbPass(x, ignoreSearch) {
+  if (!nbWhoOk(x)) return false;
+  const q = ignoreSearch ? '' : (document.getElementById('nbSearch').value || '').trim().toLowerCase();
+  if (q && ![x.text, x.owner_email, x.owner_name].some(s => String(s || '').toLowerCase().includes(q))) return false;
+  const T = nbToday(0), d = x.due_date || '', task = x.kind === 'task';
+  switch (_nb.filter) {
+    case 'tasks': return task;
+    case 'notes': return !task;
+    case 'today': return !x.done && (d === T || (task && !!d && d < T));
+    case 'upcoming': return !x.done && d > T;
+    case 'overdue': return task && !x.done && !!d && d < T;
+    case 'done': return !!x.done;
+    default: return true;
+  }
+}
+function nbGroups(list) {
+  const T = nbToday(0), T1 = nbToday(1), G = new Map();
+  const put = (key, label, cls, x) => { if (!G.has(key)) G.set(key, { key, label, cls, items: [] }); G.get(key).items.push(x); };
+  for (const x of list) {
+    const d = x.due_date || '', task = x.kind === 'task';
+    if (x.done && !_nb.hold.has(x.id)) { put('9', '✓ Completed', 'done', x); continue; }
+    if (x.pinned && !x.done) { put('0', '📌 Pinned', 'pin', x); continue; }
+    if (task && d && d < T) put('1', '⚠ Overdue', 'over', x);
+    else if (d === T) put('2', 'Today · ' + nbDateLabel(T, true), 'today', x);
+    else if (d === T1) put('3', 'Tomorrow · ' + nbDateLabel(T1, true), '', x);
+    else if (d > T) put('4' + d, nbDateLabel(d, true), '', x);
+    else if (!d) put('5', 'No date', '', x);
+    else put('6', 'Earlier notes', '', x);
+  }
+  const out = [...G.values()].sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+  out.forEach(g => {
+    if (g.key === '9') g.items.sort((a, b) => String(b.done_at || '').localeCompare(String(a.done_at || '')) || b.id - a.id);
+    else if (g.key === '1') g.items.sort((a, b) => a.due_date.localeCompare(b.due_date) || a.id - b.id);
+    else if (g.key === '6') g.items.sort((a, b) => b.due_date.localeCompare(a.due_date) || b.id - a.id);
+    else g.items.sort((a, b) => a.id - b.id);
+  });
+  return out;
+}
+function nbItemHtml(x) {
+  if (_nb.editing === x.id) return nbEditorHtml(x);
+  const T = nbToday(0), task = x.kind === 'task', d = x.due_date || '';
+  const dueCls = task && !x.done && d && d < T ? 'over' : d === T ? 'today' : '';
+  const mine = nbMine(x), who = x.owner_email || x.owner_name || 'Unknown user';
+  const tip = !mine ? `Only ${x.owner_name || who} can change this` : x.done ? 'Reopen (mark as not done)' : 'Mark as completed';
+  const meta = (task ? '' : '<span class="nb-kindtag">📝 Note</span>')
+    + (x.pinned && !x.done ? '<span class="nb-pinned">📌 Pinned</span>' : '')
+    + (d ? `<span class="nb-due ${dueCls}">📅 ${nbDateLabel(d)}${dueCls === 'over' ? ' · overdue' : ''}</span>` : '')
+    + (x.done && x.done_at ? `<span class="nb-doneat">✓ Done ${nbDateLabel(nbISO(new Date(x.done_at)))}</span>` : '')
+    + `<span class="nb-owner" title="Added by ${escapeHtml(x.owner_name || who)}">👤 ${escapeHtml(who)}</span>`
+    + (mine ? `<button type="button" class="nb-complete${x.done ? ' undo' : ''}" onclick="event.stopPropagation();nbToggle(${x.id})" title="${tip}">${x.done ? '↺ Reopen' : '✓ Complete'}</button>` : '');
+  return `<div class="nb-item${task ? '' : ' nb-note'}${x.done ? ' nb-done' : ''}${mine ? '' : ' nb-ro'}" id="nbi-${x.id}">
+    ${mine ? `<button class="nb-check" onclick="nbToggle(${x.id})" title="${tip}" aria-label="${tip}">${NB_CHECK_SVG}</button>`
+      : `<span class="nb-check ro" title="${escapeHtml(tip)}">${NB_CHECK_SVG}</span>`}
+    <div class="nb-body"${mine ? ` onclick="nbEdit(${x.id})" title="Click to edit"` : ''}>
+      <div class="nb-text">${nbLinkify(x.text)}</div>
+      <div class="nb-meta">${meta}</div>
+    </div>
+    ${mine ? `<div class="nb-acts">
+      ${x.done ? '' : `<button class="nb-act${x.pinned ? ' on' : ''}" onclick="nbPin(${x.id})" title="${x.pinned ? 'Unpin' : 'Pin to top'}" aria-label="Pin">📌</button>`}
+      <button class="nb-act" onclick="nbEdit(${x.id})" title="Edit" aria-label="Edit">✏️</button>
+      <button class="nb-act nb-del" onclick="nbDelete(${x.id})" title="Delete" aria-label="Delete">🗑</button>
+    </div>` : ''}
+  </div>`;
+}
+function nbEditorHtml(x) {
+  const v = _nb.draft || { text: x.text, due: x.due_date || '', kind: x.kind };
+  return `<div class="nb-item nb-editing" id="nbi-${x.id}"><div class="nb-ed">
+    <div class="nb-kind">
+      <button type="button" class="nb-kind-btn${v.kind === 'task' ? ' active' : ''}" data-kind="task" onclick="nbEdKind(this)">☑ Task</button>
+      <button type="button" class="nb-kind-btn${v.kind === 'note' ? ' active' : ''}" data-kind="note" onclick="nbEdKind(this)">📝 Note</button>
+    </div>
+    <textarea class="nb-input" id="nbEdText" rows="${v.kind === 'note' ? 3 : 1}" oninput="nbGrow(this)" onkeydown="nbEdKey(event, ${x.id})">${escapeHtml(v.text)}</textarea>
+    <div class="nb-comp-row">
+      <label class="nb-date" title="Date"><span>📅</span><input type="date" id="nbEdDate" value="${escapeHtml(v.due)}"/></label>
+      <button type="button" class="nb-quick" onclick="document.getElementById('nbEdDate').value=''">No date</button>
+      <span style="flex:1"></span>
+      <button class="btn btn-outline btn-sm" onclick="nbEditCancel()">Cancel</button>
+      <button class="btn btn-primary btn-sm" id="nbEdSave" onclick="nbEditSave(${x.id})">Save</button>
+    </div>
+  </div></div>`;
+}
+function nbEdState() {
+  const t = document.getElementById('nbEdText'); if (!t) return null;
+  const k = document.querySelector('.nb-editing .nb-kind-btn.active');
+  return { text: t.value, due: document.getElementById('nbEdDate').value || '', kind: k ? k.dataset.kind : 'task' };
+}
+function nbRender(flashId) {
+  const box = document.getElementById('nbList'); if (!box || !_nb.items) return;
+  // khula editor dobara banne par likha hua na jaaye (sirf usi item ka editor jo abhi khula hai)
+  if (_nb.editing && document.querySelector('#nbi-' + _nb.editing + '.nb-editing')) { const s = nbEdState(); if (s) _nb.draft = s; }
+  if (_nb.all) nbWhoOptions();
+  const all = _nb.items.filter(nbWhoOk), T = nbToday(0);
+  const tasks = all.filter(x => x.kind === 'task'), open = tasks.filter(x => !x.done);
+  const over = open.filter(x => x.due_date && x.due_date < T).length, notes = all.filter(x => x.kind !== 'task' && !x.done).length;
+  const doneN = all.filter(x => x.done).length;
+  const cnt = f => { const keep = _nb.filter; _nb.filter = f; const n = all.filter(x => nbPass(x, true)).length; _nb.filter = keep; return n; };
+  document.getElementById('nbCount').innerHTML = `${open.length} open task${open.length === 1 ? '' : 's'}${over ? ` · <b style="color:#dc2626">${over} overdue</b>` : ''} · ${notes} note${notes === 1 ? '' : 's'}`;
+  const CH = [['all', 'All', all.length], ['tasks', 'Tasks', open.length], ['notes', 'Notes', notes], ['today', 'Today', cnt('today')],
+    ['upcoming', 'Upcoming', cnt('upcoming')], ['overdue', 'Overdue', over], ['done', 'Done', doneN]];
+  document.getElementById('nbChips').innerHTML = CH.map(([f, l, n]) =>
+    `<button class="nb-chip${_nb.filter === f ? ' active' : ''}${f === 'overdue' && n ? ' red' : ''}" onclick="nbFilter('${f}')">${l}<span>${n}</span></button>`).join('');
+  const list = all.filter(x => nbPass(x));
+  const q = (document.getElementById('nbSearch').value || '').trim();
+  if (!list.length) {
+    box.innerHTML = `<div class="nb-empty">${!all.length ? '📒 Your notebook is empty.<br>Add a task (with a tick box) or a note above — pick a date if you like.'
+      : q ? `No match for “${escapeHtml(q)}”.` : _nb.filter === 'done' ? 'Nothing completed yet.' : _nb.filter === 'overdue' ? '🎉 Nothing overdue.' : 'Nothing here.'}</div>`;
+    return;
+  }
+  box.innerHTML = nbGroups(list).map(g => {
+    const coll = g.key === '9' && _nb.filter !== 'done' && !q, open = !coll || _nb.showDone;
+    return `<div class="nb-group"><div class="nb-gh ${g.cls}${coll ? ' toggle' : ''}"${coll ? ' onclick="nbToggleDone()" title="Show / hide completed items"' : ''}>${coll ? (open ? '▾ ' : '▸ ') : ''}${escapeHtml(g.label)}<span>${g.items.length}</span></div>${open ? g.items.map(nbItemHtml).join('') : ''}</div>`;
+  }).join('');
+  const et = document.getElementById('nbEdText');
+  if (et) { nbGrow(et); if (_nb.focusEd) { et.focus(); et.setSelectionRange(et.value.length, et.value.length); _nb.focusEd = false; } }
+  if (flashId) { const el = document.getElementById('nbi-' + flashId); if (el) { el.classList.add('nb-flash'); el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } }
+}
+// Admin: "Showing" — Everyone / Me / har insaan (jiski koi cheez hai), saath me kitni cheezein
+function nbWhoOptions() {
+  const sel = document.getElementById('nbWho'); if (!sel) return;
+  const P = new Map();
+  for (const x of _nb.items) {
+    const k = String(x.user_id);
+    if (!P.has(k)) P.set(k, { id: k, name: x.owner_name || '', email: x.owner_email || '', n: 0 });
+    P.get(k).n++;
+  }
+  const meId = String(ME && ME.id);
+  if (_nb.who !== 'all' && !P.has(String(_nb.who))) _nb.who = 'all';    // us insaan ki ab koi cheez nahi
+  const ppl = [...P.values()].sort((a, b) => (a.id === meId ? -1 : b.id === meId ? 1 : 0)
+    || (a.name || a.email).localeCompare(b.name || b.email, 'en', { sensitivity: 'base' }));
+  const lab = p => (p.id === meId ? 'Me — ' : (p.name ? p.name + ' — ' : '')) + (p.email || 'user #' + p.id) + ` (${p.n})`;
+  sel.innerHTML = `<option value="all">Everyone (${_nb.items.length})</option>`
+    + ppl.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(lab(p))}</option>`).join('');
+  sel.value = String(_nb.who);
+}
+function nbFilter(f) { _nb.filter = f; nbRender(); }
+function nbToggleDone() { _nb.showDone = !_nb.showDone; nbRender(); }
+async function nbToggle(id) {
+  const x = (_nb.items || []).find(i => i.id === id); if (!x || !nbMine(x)) return;
+  const was = { done: x.done, done_at: x.done_at };
+  x.done = !x.done; x.done_at = x.done ? new Date().toISOString() : null;
+  if (x.done) { _nb.hold.add(id); setTimeout(() => { _nb.hold.delete(id); nbRender(); }, 900); }   // tick dikhe, phir Completed me
+  nbRender();
+  const r = await api('/api/notebook/' + id, 'PUT', { done: x.done });
+  if (!r || r.error || !r.item) { _nb.hold.delete(id); Object.assign(x, was); nbRender(); showToast((r && r.error) || 'Could not update', 'error'); return; }
+  Object.assign(x, r.item);
+  if (!_nb.hold.has(id)) nbRender();
+  if (x.done) showToast('✓ Moved to Completed', 'success', 1800);
+}
+async function nbPin(id) {
+  const x = (_nb.items || []).find(i => i.id === id); if (!x || !nbMine(x)) return;
+  x.pinned = !x.pinned; nbRender();
+  const r = await api('/api/notebook/' + id, 'PUT', { pinned: x.pinned });
+  if (!r || r.error || !r.item) { x.pinned = !x.pinned; nbRender(); showToast((r && r.error) || 'Could not update', 'error'); return; }
+  Object.assign(x, r.item);
+}
+function nbEdDirty() {
+  const x = (_nb.items || []).find(i => i.id === _nb.editing), s = nbEdState();
+  return !!(x && s && (s.text.trim() !== x.text || s.due !== (x.due_date || '') || s.kind !== x.kind));
+}
+function nbEdit(id) {
+  const sel = window.getSelection ? String(window.getSelection()) : '';
+  if (sel.trim()) return;                                   // text select / copy kar rahe the — edit nahi kholte
+  if (_nb.editing === id || !nbMine((_nb.items || []).find(i => i.id === id))) return;   // dusre ki cheez — sirf dekhna
+  if (_nb.editing && nbEdDirty() && !confirm('Discard the changes you were making?')) return;
+  _nb.editing = id; _nb.draft = null; _nb.focusEd = true;
+  nbRender();
+}
+function nbEditCancel() { _nb.editing = null; _nb.draft = null; nbRender(); }
+function nbEdKind(btn) {
+  btn.parentNode.querySelectorAll('.nb-kind-btn').forEach(b => b.classList.toggle('active', b === btn));
+  const t = document.getElementById('nbEdText'); if (t) { t.rows = btn.dataset.kind === 'note' ? 3 : 1; nbGrow(t); t.focus(); }
+}
+function nbEdKey(e, id) {
+  if (e.key === 'Escape') { e.preventDefault(); nbEditCancel(); return; }
+  if (e.key !== 'Enter' || e.isComposing) return;
+  const s = nbEdState(), send = s && s.kind === 'task' ? !e.shiftKey : (e.ctrlKey || e.metaKey);
+  if (send) { e.preventDefault(); nbEditSave(id); }
+}
+async function nbEditSave(id) {
+  const x = (_nb.items || []).find(i => i.id === id), s = nbEdState(); if (!x || !s) return;
+  const text = s.text.trim();
+  if (!text) { showToast('Write something first — or use 🗑 to delete', 'error'); document.getElementById('nbEdText').focus(); return; }
+  const body = { text, kind: s.kind, due_date: s.due };
+  const b = document.getElementById('nbEdSave'); if (b) b.disabled = true;
+  const r = await api('/api/notebook/' + id, 'PUT', body);
+  if (b) b.disabled = false;
+  if (!r || r.error || !r.item) { showToast((r && r.error) || 'Could not save', 'error'); return; }
+  Object.assign(x, r.item); _nb.editing = null; _nb.draft = null;
+  nbRender(id);
+}
+async function nbDelete(id) {
+  const x = (_nb.items || []).find(i => i.id === id); if (!x || !nbMine(x)) return;
+  const short = x.text.length > 80 ? x.text.slice(0, 80) + '…' : x.text;
+  if (!confirm(`Delete this ${x.kind}?\n\n${short}`)) return;
+  const r = await api('/api/notebook/' + id, 'DELETE');
+  if (!r || r.error) { showToast((r && r.error) || 'Could not delete', 'error'); return; }
+  _nb.items = _nb.items.filter(i => i.id !== id);
+  if (_nb.editing === id) { _nb.editing = null; _nb.draft = null; }
+  nbRender(); showToast('🗑 Deleted');
 }
 
 // ══════════════════════════════════════════════════════

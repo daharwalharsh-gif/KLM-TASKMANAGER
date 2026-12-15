@@ -157,6 +157,9 @@ const _dbReady = db.init()
 // data mita sakta hai — isliye ab ye har jagah chalta hai.
 const READONLY_POST = new Set(['/login', '/password/verify']);   // verify: Forgot Password? me purana password jaanchna (1 Dec 2026)
 app.use('/api', async (req, res, next) => {
+  // Notebook apni alag PG table (notebook_items) seedha padhta-likhta hai, alasql
+  // memory nahi — uske liye poora force reload sirf der lagata tha (tick/pin ~1-2 sec).
+  if (req.path === '/notebook' || req.path.startsWith('/notebook/')) return next();
   const isMutation = req.method !== 'GET' && req.method !== 'HEAD' && !READONLY_POST.has(req.path);
   try { await db.reload(isMutation); }
   catch (err) { console.error('  ❌ Pre-request reload failed:', err.message); }
@@ -6905,6 +6908,136 @@ app.post('/api/ratelist/gsheet', requireAuth, requireRateListEdit, async (req, r
 });
 app.get('/api/ratelist/gsheet-info', requireAuth, requireRateListEdit, (req, res) =>
   res.json({ url: `https://docs.google.com/spreadsheets/d/${KP_SHEET_ID}/edit?gid=${KP_GID}#gid=${KP_GID}`, tab: KP_TAB, columns: [...KP_COLS, ...KP_EXTRA] }));
+
+// ══════════════════════════════════════════════════════
+// NOTEBOOK — har user ki apni notebook (Harsh, 15 Dec 2026)
+// ══════════════════════════════════════════════════════
+// Sidebar me Department ke upar (sabko). Do tarah ki cheez: Task aur Note (kuch bhi likha hua + date),
+// dono par ✓ tick box / Complete. Har item ke saath likhne wale ka email (users table se).
+// User ko SIRF apni cheezein dikhti hain; admin ko SABKI dikhti hain (sirf dekhna — badalna / tick /
+// delete har koi sirf apni cheez ka kar sakta hai, har UPDATE / DELETE me user_id = login wala).
+// Postgres ki alag table — alasql memory-engine ke bahar (fms_files jaisa), taaki baaki tables ke
+// load / save par koi asar nahi. Table pehli baar khulne par apne aap banti hai.
+const NB_TABLE = 'notebook_items';
+const NB_COLS = `n.id, n.user_id, n.kind, n.text, to_char(n.due_date, 'YYYY-MM-DD') AS due_date, n.done, n.pinned, n.done_at,
+  n.created_at, n.updated_at, u.email AS owner_email, u.name AS owner_name`;
+const NB_JOIN = 'LEFT JOIN users u ON u.id = n.user_id';   // likhne wale ka email / naam
+const NB_MAX_TEXT = 5000;
+let _nbReady = null;
+function nbPool() {
+  const pool = require('./pg-db')._getPool();
+  if (!_nbReady) _nbReady = (async () => {
+    try {
+      await pool.query(`CREATE TABLE IF NOT EXISTS ${NB_TABLE} (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'task',
+        text TEXT NOT NULL DEFAULT '',
+        due_date DATE,
+        done BOOLEAN NOT NULL DEFAULT false,
+        pinned BOOLEAN NOT NULL DEFAULT false,
+        done_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`);
+      await pool.query(`CREATE INDEX IF NOT EXISTS ${NB_TABLE}_user_idx ON ${NB_TABLE} (user_id)`);
+    } catch (e) {
+      // do request ek saath table banayein to ek ko "already exists" milta hai — table to ban hi gayi
+      if (!/already exists|duplicate key/i.test(String(e.message))) { _nbReady = null; throw e; }
+    }
+  })();
+  return _nbReady.then(() => pool);
+}
+// Body ki jaanch — sirf jaane-pehchaane khaane (SQL me column naam yahin se aate hain, bahar se nahi)
+function nbClean(b, partial) {
+  const out = {}, bad = m => { const e = new Error(m); e.status = 400; return e; };
+  if (!partial || b.kind !== undefined) {
+    const k = String(b.kind == null ? 'task' : b.kind);
+    if (k !== 'task' && k !== 'note') throw bad('Invalid type');
+    out.kind = k;
+  }
+  if (!partial || b.text !== undefined) {
+    const t = String(b.text == null ? '' : b.text).replace(/\r\n?/g, '\n').trim();
+    if (!t) throw bad('Write something first');
+    if (t.length > NB_MAX_TEXT) throw bad(`Too long — keep it under ${NB_MAX_TEXT} characters`);
+    out.text = t;
+  }
+  if (b.due_date !== undefined) {
+    if (b.due_date === null || b.due_date === '') out.due_date = null;
+    else {
+      const d = safeDate(b.due_date);
+      if (!d || new Date(d + 'T00:00:00Z').toISOString().slice(0, 10) !== d) throw bad('Invalid date');
+      out.due_date = d;
+    }
+  }
+  if (b.done !== undefined) out.done = !!b.done;
+  if (b.pinned !== undefined) out.pinned = !!b.pinned;
+  return out;
+}
+app.get('/api/notebook', requireAuth, async (req, res) => {
+  try {
+    const pool = await nbPool();
+    const all = req.session.role === 'admin';                 // admin = sabki, baaki = sirf apni
+    const r = all
+      ? await pool.query(`SELECT ${NB_COLS} FROM ${NB_TABLE} n ${NB_JOIN} ORDER BY n.id LIMIT 20000`)
+      : await pool.query(`SELECT ${NB_COLS} FROM ${NB_TABLE} n ${NB_JOIN} WHERE n.user_id = $1 ORDER BY n.id LIMIT 5000`, [req.session.userId]);
+    res.json({ items: r.rows, all });
+  } catch (e) {
+    console.error('Notebook load FAILED:', e.message);
+    res.status(500).json({ error: 'Could not load the notebook — please try again' });
+  }
+});
+app.post('/api/notebook', requireAuth, async (req, res) => {
+  let v;
+  try { v = nbClean(req.body || {}, false); } catch (e) { return res.status(e.status || 400).json({ error: e.message }); }
+  try {
+    const pool = await nbPool();
+    const r = await pool.query(
+      `WITH n AS (INSERT INTO ${NB_TABLE} (user_id, kind, text, due_date, pinned) VALUES ($1, $2, $3, $4, $5) RETURNING *)
+       SELECT ${NB_COLS} FROM n ${NB_JOIN}`,
+      [req.session.userId, v.kind, v.text, v.due_date === undefined ? null : v.due_date, !!v.pinned]);
+    res.json({ item: r.rows[0] });
+  } catch (e) {
+    console.error('Notebook add FAILED:', e.message);
+    res.status(500).json({ error: 'Could not save — please try again' });
+  }
+});
+app.put('/api/notebook/:id', requireAuth, async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  if (!(id > 0)) return res.status(400).json({ error: 'Invalid item' });
+  let v;
+  try { v = nbClean(req.body || {}, true); } catch (e) { return res.status(e.status || 400).json({ error: e.message }); }
+  const keys = Object.keys(v);
+  if (!keys.length) return res.status(400).json({ error: 'Nothing to change' });
+  const sets = keys.map((k, i) => `${k} = $${i + 3}`);
+  if (v.done === true) sets.push('done_at = COALESCE(done_at, now())');
+  if (v.done === false) sets.push('done_at = NULL');
+  sets.push('updated_at = now()');
+  try {
+    const pool = await nbPool();
+    const r = await pool.query(`WITH n AS (UPDATE ${NB_TABLE} SET ${sets.join(', ')} WHERE id = $1 AND user_id = $2 RETURNING *)
+      SELECT ${NB_COLS} FROM n ${NB_JOIN}`,
+      [id, req.session.userId, ...keys.map(k => v[k])]);
+    if (!r.rows.length) return res.status(404).json({ error: 'Not found — it may have been deleted' });
+    res.json({ item: r.rows[0] });
+  } catch (e) {
+    console.error('Notebook update FAILED:', e.message);
+    res.status(500).json({ error: 'Could not save — please try again' });
+  }
+});
+app.delete('/api/notebook/:id', requireAuth, async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  if (!(id > 0)) return res.status(400).json({ error: 'Invalid item' });
+  try {
+    const pool = await nbPool();
+    const r = await pool.query(`DELETE FROM ${NB_TABLE} WHERE id = $1 AND user_id = $2`, [id, req.session.userId]);
+    if (!r.rowCount) return res.status(404).json({ error: 'Not found — it may have been deleted' });
+    res.json({ success: true });
+  } catch (e) {
+    console.error('Notebook delete FAILED:', e.message);
+    res.status(500).json({ error: 'Could not delete — please try again' });
+  }
+});
 
 // ══════════════════════════════════════════════════════
 // EMPLOYEE TO EMPLOYEE FEEDBACK FORM
