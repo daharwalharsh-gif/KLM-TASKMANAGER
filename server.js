@@ -724,6 +724,19 @@ function idxToCol(idx) {
 function isBlankFmsRow(row) {
   return !String((row && row[0]) || '').trim() && !String((row && row[1]) || '').trim();
 }
+// All PMS Level 2 KLM ("NEW PMS " tab): Q (Status) me "Cancel" ya S (PROCESS) me
+// "OUT SOURCE PURCHASE / OUT SOURCE JOB WORK" wali row kaam hi nahi hai — na MIS /
+// New FMS Report me gini jaati hai, na FMS Tasks / FMS Dashboard me Done ke liye aati
+// hai. Sirf isi sheet par; baaki FMS pehle jaise. (Harsh, 16 Dec 2026)
+const FMS_SKIP_ROW_RULES = {
+  '1jlknTV4aSBMHSkMbVH9OXgI5FiQH01_cxzxR6OG0ztU': [{ c: 16, re: /cancel/i }, { c: 18, re: /out\s*source/i }]
+};
+// sheet (fms_sheets row) -> row => true (chhodo) | null (is sheet par koi rok nahi)
+function fmsSkipRowFn(sheet) {
+  const rules = FMS_SKIP_ROW_RULES[extractSpreadsheetId(sheet && sheet.sheet_id)];
+  if (!rules) return null;
+  return row => rules.some(r => r.re.test(String((row && row[r.c]) || '')));
+}
 // Row ki pehchaan — column A (timestamp) + B (naam). Ye kabhi nahi badalte.
 // Done likhne se theek pehle isse milate hain: list khulne ke baad kisi ne sheet
 // me row jodi/hatai/sort ki ho to row number par ab doosra order hota hai —
@@ -912,6 +925,7 @@ async function computeFmsTAT() {
       continue;
     }
     const rows = fetched.rows;
+    const skipRow = fmsSkipRowFn(sheet);      // PMS Level 2: Cancel / Outsource row nahi ginte
     const [steps] = await db.query('SELECT step_order, step_name, plan_col, actual_col FROM fms_steps WHERE fms_id=? ORDER BY step_order ASC', [sheet.id]);
 
     const perStep = [];
@@ -924,6 +938,7 @@ async function computeFmsTAT() {
       let delayN = 0, sumDelay = 0, maxDelay = null, minDelay = null, late = 0, onTime = 0;
       const tatCounts = {};
       for (const row of rows) {
+        if (skipRow && skipRow(row)) continue;
         const pv = (row[pi] || '').trim();
         if (!pv) continue; // planned khaali = ye step is row ke liye applicable nahi
         const av = (row[ai] || '').trim();
@@ -1041,6 +1056,7 @@ async function computeFmsStats(hodDept = '', collectPending = false, opts = {}) 
       continue;
     }
     const rows = fetched.rows;
+    const skipRow = fmsSkipRowFn(sheet);      // PMS Level 2: Cancel / Outsource row nahi ginte
 
     let fmsPending = 0, fmsDone = 0, fmsOverdue = 0, fmsDoneInRange = 0, fmsPendingInRange = 0, fmsOverdueInRange = 0;
     const perStep = [];
@@ -1075,6 +1091,7 @@ async function computeFmsStats(hodDept = '', collectPending = false, opts = {}) 
       for (const row of rows) {
         _ri++;
         if (isBlankFmsRow(row)) continue;              // bina order wali kachra row
+        if (skipRow && skipRow(row)) continue;         // Cancel / Outsource — na pending, na done
         const planVal = (row[planIdx] || '').trim();
         const actualVal = (row[actualIdx] || '').trim();
         // Hold — MIS me na pending, na done. Poori tarah chhoda.
@@ -2738,6 +2755,7 @@ app.get('/api/fms-dashboard', requireAuth, async (req, res) => {
         let piIdx = headers.findIndex((_, i) => /^p\.?\s*i\.?\s*(number|no\.?)$/i.test(_hdrTxt(i)));
         if (piIdx < 0) piIdx = headers.findIndex((_, i) => /^invoice\s*(number|no\.?)$/i.test(_hdrTxt(i)));
         const piHead = piIdx >= 0 ? _hdrTxt(piIdx) : 'PI number';
+        const skipRow = fmsSkipRowFn(sheet);    // PMS Level 2: Cancel / Outsource row pending me nahi
 
         for (const step of steps) {
           const planIdx = colToIdx(step.plan_col);
@@ -2753,6 +2771,7 @@ app.get('/api/fms-dashboard', requireAuth, async (req, res) => {
 
           dataRows.forEach((row, i) => {
             if (isBlankFmsRow(row)) return;          // bina order wali kachra row
+            if (skipRow && skipRow(row)) return;     // Cancel / Outsource
             const planVal = (row[planIdx] || '').trim();
             const actualVal = (row[actualIdx] || '').trim();
             if (!planVal || actualVal) return; // skip if no plan or already done
@@ -3471,6 +3490,16 @@ app.get('/api/mis/capacity', requireAuth, requireMisView, async (req, res) => {
   }
 });
 
+// Default "admin" login (admin@admin.com) sirf dekhne ke liye hai — FMS steps me doer laga ho
+// tab bhi MIS Report me uski row nahi dikhti. (Harsh, 16 Dec 2026)
+const MIS_HIDE_EMAILS = ['admin@admin.com'];
+async function misHiddenUserIds() {
+  try {
+    const [r] = await db.query('SELECT id, email FROM users');
+    return new Set(r.filter(u => MIS_HIDE_EMAILS.includes(String(u.email || '').trim().toLowerCase())).map(u => String(u.id)));
+  } catch (e) { return new Set(); }
+}
+
 app.get('/api/mis/all', requireAuth, requireMisView, async (req, res) => {
   try {
     const { start, end } = req.query;
@@ -3639,6 +3668,7 @@ app.get('/api/mis/all', requireAuth, requireMisView, async (req, res) => {
         checklist: calc(0,0,0,0,0), checklistCompleted: 0 };
     }
 
+    const misHidden = await misHiddenUserIds();
     const rows = Object.values(userMap).map(u => {
       const d = u.delegation, c = u.checklist;
       const fms = fmsUserMap[u.userId] || { total: 0, pending: 0, done: 0, overdue: 0, doneInRange: 0, pendingInRange: 0, overdueInRange: 0 };
@@ -3669,7 +3699,8 @@ app.get('/api/mis/all', requireAuth, requireMisView, async (req, res) => {
         fmsSteps: fmsStepsMap[u.userId] || [],
         upcomingAll: (upcomingMap[u.userId] || {}).n || 0,
         totalAll, pendingAll, overdueAll, revisedAll, completedAll, overallScore, plan };
-    }).filter(u => u.totalAll > 0 || u.overdueAll > 0 || u.upcomingAll > 0 || (u.fms && u.fms.isDoer)).sort((a,b) => a.name.localeCompare(b.name));
+    }).filter(u => !misHidden.has(String(u.userId)))
+      .filter(u => u.totalAll > 0 || u.overdueAll > 0 || u.upcomingAll > 0 || (u.fms && u.fms.isDoer)).sort((a,b) => a.name.localeCompare(b.name));
 
     // Backward compatible: agar koi error nahi to seedha array bhejte hain (jaise pehle).
     // Error hone par object bhejte hain taaki frontend warning dikha sake.
@@ -4586,8 +4617,10 @@ app.get('/api/fms-tasks/:fmsId/steps/:stepId/rows', requireAuth, async (req, res
     const dataRows = allRows.slice(headerRowIdx + 1);
 
     const matchedRows = [];
+    const skipRow = fmsSkipRowFn(sheet);           // PMS Level 2: Cancel / Outsource row Done ke liye nahi aati
     dataRows.forEach((row, i) => {
       if (isBlankFmsRow(row)) return;              // bina order wali kachra row
+      if (skipRow && skipRow(row)) return;
       const planVal = planIdx >= 0 ? (row[planIdx]||'').trim() : '';
       const actualVal = actualIdx >= 0 ? (row[actualIdx]||'').trim() : '';
       // Doer row filter (mapping): cell ke naam jin doers ko ticked hain unme main nahi hoon to skip.
