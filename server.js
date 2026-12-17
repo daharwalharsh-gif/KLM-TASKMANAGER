@@ -6470,6 +6470,9 @@ app.get('/api/voucher-dash', requireAuth, async (req, res) => {
 });
 
 // Payload -> sheet rows ({ HEADING: value }). Ek operation x ek issue date = ek row.
+// Har issue date ke upar apna Kariger (Harsh, 17 Dec 2026): us date ki rows us kariger (aur uske card no) ke naam;
+// date ka kariger khaali = upar wala Kariger Name (pehle jaisa). Har kariger ki rows ek saath — jaise alag-alag
+// save kiya ho (pehle jis date column me wo aaya us kram me; andar wahi purana kram: operation, phir date).
 function kpBuildRows(p, who, savedOn) {
   const h = p.head || {}, out = [];
   const totalRate = kpNum(p.totalRate);
@@ -6480,18 +6483,23 @@ function kpBuildRows(p, who, savedOn) {
       'OPERATION NO': op.no, 'KARIGER RATE': op.rate === '' || op.rate == null ? '' : kpNum(op.rate), 'TOTAL RATE': totalRate || '',
       'RECEIVED QNTY': op.recv === '' || op.recv == null ? '' : kpNum(op.recv),
       'CARD NO': h.card || '', 'RATE APPROVED DATE': kpDMY(h.rateDate), 'ENTERED BY': who, 'SAVED ON': savedOn };
-    const cells = (op.cells || []).filter(c => String(c.pcs || '').trim());
+    const cells = (op.cells || []).map((c, j) => ({ c: c || {}, j })).filter(x => String(x.c.pcs || '').trim());
     if (!cells.length) {
-      if (base['RECEIVED QNTY'] !== '') out.push({ ...base, 'ISSUE DATE': '', 'NO OF PCS': '', 'TOTAL AMOUNT': '' });
+      if (base['RECEIVED QNTY'] !== '') out.push({ j: Infinity, row: { ...base, 'ISSUE DATE': '', 'NO OF PCS': '', 'TOTAL AMOUNT': '' } });
       continue;
     }
-    cells.forEach((c, i) => {
+    cells.forEach(({ c, j }, i) => {
       const pcs = kpNum(c.pcs), amt = pcs && base['KARIGER RATE'] !== '' ? Math.round(pcs * kpNum(op.rate) * 100) / 100 : '';   // AMOUNT = PCS x RATE (auto)
-      out.push({ ...base, 'ISSUE DATE': kpDMY(c.date), 'NO OF PCS': String(c.pcs || '').trim() ? pcs : '', 'TOTAL AMOUNT': amt,
-        'RECEIVED QNTY': i === 0 ? base['RECEIVED QNTY'] : '' });   // received sirf pehli row par — jod na double ho
+      const own = String(c.kariger || '').trim();
+      out.push({ j, row: { ...base, 'KARIGER NAME': own || base['KARIGER NAME'], 'CARD NO': own ? String(c.card || '').trim() : base['CARD NO'],
+        'ISSUE DATE': kpDMY(c.date), 'NO OF PCS': String(c.pcs || '').trim() ? pcs : '', 'TOTAL AMOUNT': amt,
+        'RECEIVED QNTY': i === 0 ? base['RECEIVED QNTY'] : '' } });   // received sirf pehli row par — jod na double ho
     });
   }
-  return out;
+  const key = r => r['KARIGER NAME'] + '|' + r['CARD NO'], first = new Map();
+  out.forEach(x => { const k = key(x.row); if (!first.has(k) || x.j < first.get(k)) first.set(k, x.j); });
+  return out.map((x, i) => ({ ...x, i, f: first.get(key(x.row)) }))
+    .sort((a, b) => (a.f === b.f ? 0 : a.f < b.f ? -1 : 1) || a.i - b.i).map(x => x.row);
 }
 
 // ── Qty check — "OPREATION CHECK SHEET" tab (Harsh, 11 Dec 2026; pehle "system check" tab + FINAL ISSUE balance) ──
@@ -6919,7 +6927,9 @@ app.post('/api/ratelist/karigers/remove', requireAuth, requireKarListEdit, async
 app.post('/api/ratelist/gsheet', requireAuth, requireRateListEdit, async (req, res) => {
   try {
     const p = req.body || {};
-    if (!String((p.head || {}).kariger || '').trim()) return res.status(400).json({ error: 'Kariger Name is required' });
+    // Kariger: upar wala, ya har date ke upar apna (17 Dec 2026) — dono me se kuch to ho
+    const colKar = Array.isArray(p.ops) && p.ops.some(o => ((o && o.cells) || []).some(c => c && String(c.kariger || '').trim()));
+    if (!String((p.head || {}).kariger || '').trim() && !colKar) return res.status(400).json({ error: 'Kariger Name is required' });
     // Product Name aur Line Man bhi zaroori (30 Nov 2026)
     if (!String((p.head || {}).product || '').trim()) return res.status(400).json({ error: 'Product Name is required' });
     if (!String((p.head || {}).lineman || '').trim()) return res.status(400).json({ error: 'Line Man is required' });
@@ -6928,12 +6938,17 @@ app.post('/api/ratelist/gsheet', requireAuth, requireRateListEdit, async (req, r
     const savedOn = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 16).replace('T', ' ');
     const rows = kpBuildRows(p, (me[0] && me[0].name) || '', savedOn);
     if (!rows.length) return res.status(400).json({ error: 'Nothing to send — fill NO OF PCS for at least one operation' });
+    if (rows.some(r => !String(r['KARIGER NAME'] || '').trim()))
+      return res.status(400).json({ error: 'Kariger Name is required — select it at the top, or above every date that has NO OF PCS' });
+    // kariger-wise kitni rows (Send ke baad message me)
+    const karigers = [];
+    rows.forEach(r => { const k = karigers.find(x => x.name === r['KARIGER NAME']); if (k) k.rows++; else karigers.push({ name: r['KARIGER NAME'], rows: 1 }); });
     // File Excel (.xlsx) hai to seedha usme; native Google Sheet ho to Sheets API se
     const mime = await kpFileMime();
     const r = /spreadsheetml|ms-excel/.test(String(mime))
       ? await kpWriteXlsx(rows)
       : await kpWrite(await getSheetsClient(['https://www.googleapis.com/auth/spreadsheets']), rows);
-    res.json({ success: true, ...r, url: `https://docs.google.com/spreadsheets/d/${KP_SHEET_ID}/edit?gid=${KP_GID}#gid=${KP_GID}` });
+    res.json({ success: true, ...r, karigers, url: `https://docs.google.com/spreadsheets/d/${KP_SHEET_ID}/edit?gid=${KP_GID}#gid=${KP_GID}` });
   } catch (err) {
     if (err.qtyOver) return res.status(409).json({ error: err.message, qtyOver: err.qtyOver });   // qty check (OPREATION CHECK SHEET) — kuch nahi likha
     console.error('Kariger sheet write FAILED:', err.message);

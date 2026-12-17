@@ -20812,12 +20812,13 @@ async function onFormSelect() {
 // (ek operation x ek issue date = ek row). Sheet me jo heading nahi hai wo apne aap bann jaati hai.
 // ══════════════════════════════════════════════════════
 const _gs = { head: { kariger: '', card: '', buyer: '', style: '', color: '', size: '', product: '', lineman: '', rateDate: '' },
-  ops: [], dates: ['', '', '', '', '', ''], sent: 0, url: '' };
+  ops: [], dates: ['', '', '', '', '', ''], kars: ['', '', '', '', '', ''], karLocks: [], sent: 0, url: '' };
 const GS_BLANK_OPS = 0;          // cost sheet load ke baad koi faltu khaali row nahi (22 Oct 2026)
 const gsBlankOp = () => ({ op: '', rate: '', cells: _gs.dates.map(() => ({ pcs: '', amount: '' })) });
 function gsReset() {
   Object.keys(_gs.head).forEach(k => { _gs.head[k] = ''; });
   _gs.dates = ['', '', '', '', '', '']; _gs.sent = 0; _gs.karLock = false;
+  _gs.kars = ['', '', '', '', '', '']; _gs.karLocks = [];
   _gs.ops = Array.from({ length: 12 }, gsBlankOp);
 }
 function gsOpen() {
@@ -21101,6 +21102,40 @@ function gsPickKariger(v, e) {
   // Badalna ho to box ka ✕ (naam hatata hai, list phir khulti hai). Haath se likha naam pehle jaisa khula rehta hai.
   const fromList = !e || !e.inputType || e.inputType === 'insertReplacementText';
   gsKarLockSet(!!k && fromList);
+  // date ke upar wale khaali kariger box isi naam ko dikhayein; naam aa gaya to unka laal nishaan bhi hate
+  gsColKarPaintPh();
+  if (s) document.querySelectorAll('#gsWrap .gs-ck.gs-miss').forEach(w => w.classList.remove('gs-miss'));
+}
+// ── Har issue date ke upar apna Kariger (Harsh, 17 Dec 2026) ──
+// Date ke upar kariger chuno = us date ki saari rows us kariger (aur uske card no) ke naam. Khaali chhodo = upar wala
+// Kariger Name (pehle jaisa). Jitne alag kariger, sheet me utni alag entry (har kariger ki rows ek saath) — data wahi.
+// List se chuna naam upar wale jaisa pakka (✕ se badlo); list ke bahar ka naam bhi likh sakte hain.
+function gsCardOf(s) {
+  s = String(s || '').trim();
+  const k = GS_KARIGERS.find(x => x.label === s), m = !k && s.match(/-\s*(\d+)\s*$/);
+  return k ? k.card : (m ? m[1] : '');
+}
+function gsColKarPh() { const t = String(_gs.head.kariger || '').trim(); return t ? 'Same as top: ' + t : '🔍 Kariger for this date'; }
+function gsColKarPaintPh() { _gs.dates.forEach((_, j) => { const i = document.getElementById('gsK' + j); if (i) i.placeholder = gsColKarPh(); }); }
+function gsColKar(j, v, e) {
+  _gs.kars[j] = v;
+  const s = String(v || '').trim();
+  if (s) { const w = document.getElementById('gsWK' + j); if (w) w.classList.remove('gs-miss'); }
+  const fromList = !e || !e.inputType || e.inputType === 'insertReplacementText';
+  gsColKarLock(j, GS_KARIGERS.some(x => x.label === s) && fromList);
+}
+const GS_COLKAR_TIP = 'Kariger for this issue date (empty = the Kariger Name at the top)';
+function gsColKarLock(j, on) {
+  _gs.karLocks[j] = !!on;
+  const i = document.getElementById('gsK' + j), w = document.getElementById('gsWK' + j);
+  if (i) { i.readOnly = !!on; i.title = on ? i.value : GS_COLKAR_TIP; }
+  if (w) w.classList.toggle('gs-lock', !!on);
+}
+function gsColKarUnlock(j) {
+  const i = document.getElementById('gsK' + j); if (i) i.value = '';
+  gsColKar(j, '');
+  if (!i) return;
+  i.focus(); try { if (i.showPicker) i.showPicker(); } catch (e) {}
 }
 function gsKarLockSet(on) {
   _gs.karLock = !!on;
@@ -21125,7 +21160,9 @@ function gsRender() {
   const dl = (id, arr) => `<datalist id="${id}">${arr.map(v => `<option value="${escapeHtml(v)}"></option>`).join('')}</datalist>`;
   const n = _gs.dates.length, DR = gsDateRange();
   const head1 = `<tr><th rowspan="2" style="width:56px">OP NO.</th><th rowspan="2" style="min-width:240px">OPERATION</th><th rowspan="2" style="width:100px">KARIGER RATE</th>` +
-    _gs.dates.map((d, j) => `<th colspan="2" class="rl-d${j % 2}"><input type="date" class="rl-in" value="${escapeHtml(d)}" min="${DR.min}" max="${DR.max}" title="Issue date" onchange="gsDate(${j},this.value,this)"></th>`).join('') + '</tr>';
+    _gs.dates.map((d, j) => { const kv = _gs.kars[j] || '', lk = !!(_gs.karLocks[j] && kv);
+      return `<th colspan="2" class="rl-d${j % 2}"><span class="gs-in gs-ck${lk ? ' gs-lock' : ''}" id="gsWK${j}"><input type="text" class="rl-in gs-ckin" id="gsK${j}" value="${escapeHtml(kv)}" placeholder="${escapeHtml(gsColKarPh())}" list="gsKarList" autocomplete="off" oninput="gsColKar(${j},this.value,event)"${lk ? ` readonly title="${escapeHtml(kv)}"` : ` title="${GS_COLKAR_TIP}"`}><b class="gs-miss-ic" title="Required">!</b><button type="button" class="gs-kar-x" onmousedown="event.preventDefault()" onclick="gsColKarUnlock(${j})" title="Change kariger">✕</button></span>` +
+        `<input type="date" class="rl-in" value="${escapeHtml(d)}" min="${DR.min}" max="${DR.max}" title="Issue date" onchange="gsDate(${j},this.value,this)"></th>`; }).join('') + '</tr>';
   const head2 = '<tr>' + _gs.dates.map((_, j) => `<th class="rl-d${j % 2}">NO OF PCS</th><th class="rl-d${j % 2}">AMOUNT</th>`).join('') + '</tr>';
   let no = 0;
   const body = _gs.ops.map((o, i) => {
@@ -21188,9 +21225,13 @@ function gsRender() {
       .gs-frz thead th{position:sticky;top:0;z-index:3}
       .gs-frz tfoot td{position:sticky;bottom:0;z-index:2}
       .gs-amt{background:#f8fafc;color:#334155;font-weight:700;text-align:right;padding-right:9px!important;cursor:default}
+      .gs-ck{margin-bottom:5px}
+      .gs-ck .gs-ckin{background:#fff;border-color:#c7d2fe;font-weight:600;text-align:left;text-overflow:ellipsis}
+      .gs-ck .gs-ckin::placeholder{font-weight:500;color:#94a3b8;font-size:11.5px}
+      .gs-ck.gs-lock .gs-ckin{background:#f8fafc}
     </style>
     <div class="rl-wrap gs-frz"><table class="rl-tbl"><thead>${head1}${head2}</thead><tbody>${body}</tbody><tfoot>${foot}</tfoot></table></div>
-    <div class="od-foot" id="gsFoot" style="margin-top:8px">Works like Excel: ↑ ↓ / Enter to move between rows, drag the small square at a cell's corner to copy its value down, and paste cells copied from Excel. AMOUNT = NO OF PCS × KARIGER RATE (auto). Each operation × issue date with NO OF PCS becomes one row in the tab <b>ALL LINE DATA ENTRY</b>. Headings that are missing in the sheet (Card No, Rate Approved Date, Entered By, Saved On …) are added automatically.</div>`;
+    <div class="od-foot" id="gsFoot" style="margin-top:8px">Works like Excel: ↑ ↓ / Enter to move between rows, drag the small square at a cell's corner to copy its value down, and paste cells copied from Excel. AMOUNT = NO OF PCS × KARIGER RATE (auto). Each operation × issue date with NO OF PCS becomes one row in the tab <b>ALL LINE DATA ENTRY</b>. The kariger above a date gets that date's rows (empty = the Kariger Name at the top); each kariger is saved as a separate entry. Headings that are missing in the sheet (Card No, Rate Approved Date, Entered By, Saved On …) are added automatically.</div>`;
   const ha = document.getElementById('rlHeadActs');
   if (ha) ha.innerHTML = `
       <a id="gsLink" class="btn btn-outline btn-sm" target="_blank" rel="noopener" style="text-decoration:none" href="${escapeHtml(_gs.url || '#')}">📄 Open Google Sheet ↗</a>
@@ -21299,15 +21340,21 @@ async function gsSend() {
   // Kariger Name, Product Name, Line Man — teeno zaroori (30 Nov 2026). Jo khaali ho (ya Product / Line Man
   // list se bahar ho) uspe laal border + ❗, aur kuch nahi bhejte.
   const empty = [], notInList = [];
-  if (!String(H.kariger || '').trim()) empty.push('kariger');
+  // Kariger: date ke upar wala, na ho to upar ka Kariger Name (17 Dec 2026). Jis bhari date ka kariger kahin se
+  // na mile uska box laal; upar ka Kariger Name tab zaroori jab koi bhari date bina apne kariger ke ho.
+  const colKar = j => String(_gs.kars[j] || '').trim(), topKar = String(H.kariger || '').trim();
+  const used = _gs.dates.map((_, j) => _gs.ops.some(o => String(o.op || '').trim() && String(((o.cells[j] || {}).pcs) || '').trim()));
+  const karGap = used.map((u, j) => u && !colKar(j) && !topKar);
+  if (karGap.some(Boolean) || (!topKar && !used.some(Boolean) && !_gs.kars.some((_, j) => colKar(j)))) empty.push('kariger');
   if (!String(H.product || '').trim()) empty.push('product');
   else if (!GS_PRODUCTS.includes(String(H.product).trim())) notInList.push('product');
   if (!String(H.lineman || '').trim()) empty.push('lineman');
   else if (!GS_LINEMEN.includes(String(H.lineman).trim())) notInList.push('lineman');
   const bad = ['kariger', 'product', 'lineman'].filter(k => empty.includes(k) || notInList.includes(k));
   gsMarkMiss(bad);
+  _gs.dates.forEach((_, j) => { const w = document.getElementById('gsWK' + j); if (w) w.classList.toggle('gs-miss', !!karGap[j]); });
   if (bad.length) {
-    const NAME = { kariger: 'Kariger Name', product: 'Product Name', lineman: 'Line Man' };
+    const NAME = { kariger: karGap.some(Boolean) ? 'Kariger Name (at the top, or above every date that has NO OF PCS)' : 'Kariger Name', product: 'Product Name', lineman: 'Line Man' };
     const msg = [];
     if (empty.length) msg.push('Please select ' + empty.map(k => NAME[k]).join(', '));
     if (notInList.length) msg.push('Pick ' + notInList.map(k => NAME[k]).join(' and ') + ' from the list');
@@ -21317,9 +21364,11 @@ async function gsSend() {
   }
   // List ke bahar ka naam bhi chalta hai (haath se likha) — sheet me baaki naamon jaisa CAPITAL me, faltu space hata kar
   H.kariger = String(H.kariger).trim().replace(/\s+/g, ' ').toUpperCase();
+  // date ke upar wala kariger bhi waise hi (CAPITAL, ek space) + uska card no
+  const colK = _gs.dates.map((_, j) => { const s = colKar(j); return { kariger: s.replace(/\s+/g, ' ').toUpperCase(), card: s ? gsCardOf(s) : '' }; });
   let no = 0;
   const ops = _gs.ops.filter(o => String(o.op || '').trim()).map(o => ({ no: ++no, op: o.op, rate: o.rate,
-    cells: _gs.dates.map((d, j) => { const pcs = (o.cells[j] || {}).pcs || ''; return { date: d, pcs, amount: gsAmt(pcs, o.rate) }; }) }));
+    cells: _gs.dates.map((d, j) => { const pcs = (o.cells[j] || {}).pcs || ''; return { date: d, pcs, amount: gsAmt(pcs, o.rate), kariger: colK[j].kariger, card: colK[j].card }; }) }));
   const filled = ops.filter(o => o.cells.some(c => String(c.pcs).trim()));
   if (!filled.length) { showToast('Fill NO OF PCS for at least one operation', 'error'); return; }
   const noDate = filled.some(o => o.cells.some(c => String(c.pcs).trim() && !c.date));
@@ -21335,10 +21384,11 @@ async function gsSend() {
   if (r && r.qtyOver && r.qtyOver.length) { gsQtyOverShow(r.qtyOver); return; }   // issue qty se zyada — kuch nahi gaya, form waisa hi
   if (!r || r.error) { alert((r && r.error) || 'Could not send'); return; }
   _gs.sent += r.added || 0; if (r.url) _gs.url = r.url;
-  const um = r.qtyUnmatched || [];
-  showToast(`✅ ${r.added} row(s) added to the Google Sheet` + (r.newColumns && r.newColumns.length ? ` · new columns: ${r.newColumns.join(', ')}` : '')
+  const um = r.qtyUnmatched || [], ks = r.karigers || [];
+  showToast(`✅ ${r.added} row(s) added to the Google Sheet` + (ks.length > 1 ? ` · ${ks.length} karigers: ${ks.map(k => `${k.name} (${k.rows})`).join(', ')}` : '')
+    + (r.newColumns && r.newColumns.length ? ` · new columns: ${r.newColumns.join(', ')}` : '')
     + (um.length ? ` · ⚠ Qty not checked (no ACTUAL ISSUE QTY in the OPREATION CHECK SHEET): ${um.slice(0, 3).join(', ')}${um.length > 3 ? ' +' + (um.length - 3) + ' more' : ''}` : ''),
-    'success', um.length ? 8000 : 3000);
+    'success', um.length ? 8000 : ks.length > 1 ? 6000 : 3000);
   // Bhej diya to form apne aap khaali — agla voucher naye (blank) page se (20 Nov 2026)
   gsReset(); gsRender();
 }
