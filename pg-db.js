@@ -85,6 +85,11 @@ const SCHEMA = {
     cols: ['id','party_name','received_date','known_date','description','crm','responsible_to','priority','proposed_resolution','status','files','done_remarks','done_files','done_at','done_by','created_by','created_at','updated_at'],
     autoFill: { created_at: 'NOW', updated_at: 'NOW' }
   },
+  // Open Challenges ke card par "💬 Remarks" — jitni baar chaho, har remark ki alag row (23 Dec 2026)
+  challenge_remarks: {
+    cols: ['id','challenge_id','remark','entered_by','entered_by_name','created_at'],
+    autoFill: { created_at: 'NOW' }
+  },
   // Master Sheet — K L Mahajan & Sons ka process master (Google Sheet ka mirror)
   master_sheet: {
     cols: ['id','process_name','measurable_result','pc','problem_solver','executive','fms','fms_link','pms','pms_link','checklist','checklist_link','row_color','sort_order','created_at','updated_at'],

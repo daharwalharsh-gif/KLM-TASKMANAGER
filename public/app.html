@@ -3711,6 +3711,27 @@ tbody tr:last-child td{border-bottom:none;}
     </div>
   </div>
 
+  <!-- 💬 REMARKS MODAL — card ke Remarks button se, kabhi bhi, jitni baar chaho -->
+  <div class="modal-overlay" id="chalRemarkModal">
+    <div class="modal" style="max-width:560px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px">
+        <h3 style="margin:0">💬 Remarks</h3>
+        <button class="btn btn-outline" onclick="closeModal('chalRemarkModal')" style="flex-shrink:0">✕ Close</button>
+      </div>
+      <div class="alert error" id="chalRemarkErr" style="display:none"></div>
+      <input type="hidden" id="chalRemarkId"/>
+      <div style="font-size:13px;color:#64748b;margin-bottom:12px" id="chalRemarkParty"></div>
+      <div id="chalRemarkHistory" style="margin-bottom:12px"></div>
+      <div class="chal-field">
+        <label>New Remark <span class="chal-req">*</span></label>
+        <textarea id="chalRemarkText" maxlength="3000" placeholder="Write your remark…"></textarea>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-primary" onclick="submitChallengeRemark()" id="chalRemarkBtn">💾 Save Remark</button>
+      </div>
+    </div>
+  </div>
+
   <!-- CHALLENGE DETAILS POPUP — card par click karne se khulta hai -->
   <!-- PPC vs Actual — department row par click, uske andar ke orders -->
   <div class="modal-overlay" id="ppcDeptModal">
@@ -6777,6 +6798,8 @@ function chalPdfRows(x) {
     ${r('Challenge', x.description)}
     ${r('Proposed Resolution', x.proposed_resolution)}
     ${r('Supporting Files', files)}
+    ${(x.remarksList || []).length ? r('Remarks', x.remarksList.map(m =>
+      `<div style="margin-bottom:4px"><b>${escapeHtml(titleName(m.by || '') || '—')}</b> · ${chalRemarkTime(m.at)}<br>${escapeHtml(m.remark || '').replace(/\n/g, '<br>')}</div>`).join('')) : ''}
     ${String(x.status) === 'completed' ? r('Done At', x.done_at) + r('Done By', titleName(x.doneByName || '')) +
       r('Done Remarks', x.done_remarks) + r('Done Files', dFiles) : ''}
   </table>`;
@@ -6855,6 +6878,7 @@ function openChallengeDetail(id) {
     ${row('Challenge', x.description)}
     ${row('Proposed Resolution', x.proposed_resolution)}
     ${row('Supporting Files', files.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px">${files.map(chip).join('')}</div>` : '')}
+    ${chalRemarkTrail(x.remarksList)}
     ${String(x.status) === 'completed' ? `
       <div style="margin-top:16px;padding:12px 14px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px">
         <div style="font-size:11px;font-weight:700;color:#16a34a;text-transform:uppercase;margin-bottom:8px">✅ Completed</div>
@@ -6864,6 +6888,66 @@ function openChallengeDetail(id) {
         ${row('Done Files', doneFiles.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px">${doneFiles.map(chip).join('')}</div>` : '')}
       </div>` : ''}`;
   document.getElementById('chalDetailModal').classList.add('open');
+}
+
+// ── 💬 REMARKS — kabhi bhi, jitni baar chaho (har remark naam + time ke saath) ──
+// Server time UTC me save karta hai -> yahan India time me dikhao
+function chalRemarkTime(v) {
+  const s = String(v || '').trim();
+  if (!s) return '';
+  const d = new Date(s.replace(' ', 'T') + 'Z');
+  if (isNaN(d.getTime())) return escapeHtml(s);
+  return d.toLocaleString('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric',
+    hour: '2-digit', minute: '2-digit', hour12: true });
+}
+// max diya ho to sirf aakhri itne (card par); popup / modal me saare.
+// scrollId diya ho to list us id ke andar scroll hoti hai (heading upar tiki rahe)
+function chalRemarkTrail(list, max, scrollId) {
+  const all = Array.isArray(list) ? list : [];
+  if (!all.length) return '';
+  const shown = max ? all.slice(-max) : all;
+  const hidden = all.length - shown.length;
+  return `<div style="margin-top:12px;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px">
+    <div style="font-size:11px;font-weight:700;color:#475569;text-transform:uppercase;margin-bottom:4px">💬 Remarks (${all.length})${hidden
+      ? ` <span style="font-weight:500;text-transform:none;color:#94a3b8">· latest ${shown.length} shown — open 💬 Remarks to see all</span>` : ''}</div>
+    <div ${scrollId ? `id="${scrollId}" style="max-height:240px;overflow:auto"` : ''}>
+    ${shown.map((m, i) => `<div style="padding:6px 0;${i ? 'border-top:1px dashed #e2e8f0' : ''}">
+       <div style="font-size:11px;color:#94a3b8">${escapeHtml(titleName(m.by || '') || '—')} · ${chalRemarkTime(m.at)}</div>
+       <div style="font-size:13px;color:#1e293b;white-space:pre-wrap;word-break:break-word;margin-top:2px">${escapeHtml(m.remark || '')}</div>
+     </div>`).join('')}
+    </div>
+  </div>`;
+}
+function openChallengeRemark(id) {
+  const x = _challenges.find(c => String(c.id) === String(id));
+  if (!x) return;
+  document.getElementById('chalRemarkId').value = x.id;
+  document.getElementById('chalRemarkParty').innerHTML = `Party: <b style="color:#1e293b">${escapeHtml(x.party_name || '—')}</b>`;
+  document.getElementById('chalRemarkText').value = '';
+  document.getElementById('chalRemarkErr').style.display = 'none';
+  document.getElementById('chalRemarkHistory').innerHTML = chalRemarkTrail(x.remarksList, 0, 'chalRemarkScroll') ||
+    '<div style="font-size:12px;color:#94a3b8">No remarks yet — write the first one below.</div>';
+  document.getElementById('chalRemarkModal').classList.add('open');
+  const sc = document.getElementById('chalRemarkScroll');
+  if (sc) sc.scrollTop = sc.scrollHeight;   // sabse naya remark dikhe
+  setTimeout(() => document.getElementById('chalRemarkText').focus(), 50);
+}
+async function submitChallengeRemark() {
+  const err = document.getElementById('chalRemarkErr'); err.style.display = 'none';
+  const id = document.getElementById('chalRemarkId').value;
+  const remark = document.getElementById('chalRemarkText').value.trim();
+  if (!remark) { err.textContent = 'Please write a remark'; err.style.display = 'block'; return; }
+  const btn = document.getElementById('chalRemarkBtn');
+  if (btn.disabled) return;
+  btn.disabled = true; btn.textContent = '⏳ Saving…';
+  const r = await api(`/api/challenges/${id}/remarks`, 'POST', { remark });
+  btn.disabled = false; btn.textContent = '💾 Save Remark';
+  if (!r || r.error) { err.textContent = (r && r.error) || 'Could not save — please try again'; err.style.display = 'block'; return; }
+  closeModal('chalRemarkModal');
+  showToast('💬 Remark added');
+  // Sirf list dobara lao (form / tab jaisa hai waisa rahe)
+  const data = await api('/api/challenges');
+  if (Array.isArray(data)) { _challenges = data; renderChallenges(); }
 }
 
 async function deleteChallenge(id) {
@@ -9095,6 +9179,7 @@ function renderChallenges() {
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
             ${chalDeadlineBadge(x)}
             <span style="font-size:11px;font-weight:700;padding:4px 11px;border-radius:20px;background:${st.bg};color:${st.color};border:1px solid ${st.border}">${st.label}</span>
+            <button class="btn btn-outline" style="padding:6px 13px;font-size:12px" onclick="openChallengeRemark(${x.id})">💬 Remarks${(x.remarksList || []).length ? ' (' + x.remarksList.length + ')' : ''}</button>
             ${!isDone ? `<button class="btn btn-primary" style="padding:6px 13px;font-size:12px" onclick="openChallengeDone(${x.id},'${partyEsc}')">✅ Mark Done</button>` : ''}
             ${isAdmin ? `<button class="action-btn delete" style="padding:4px 8px" onclick="deleteChallenge(${x.id})" title="Delete">🗑</button>` : ''}
           </div>
@@ -9110,6 +9195,7 @@ function renderChallenges() {
         <div style="margin-top:10px;font-size:13px;color:#1e293b"><strong style="color:#64748b;font-size:11px;text-transform:uppercase">Challenge</strong><div style="margin-top:3px">${x.description || '—'}</div></div>
         ${x.proposed_resolution ? `<div style="margin-top:10px;font-size:13px;color:#1e293b"><strong style="color:#64748b;font-size:11px;text-transform:uppercase">Proposed Resolution</strong><div style="margin-top:3px">${x.proposed_resolution}</div></div>` : ''}
         ${files.length ? `<div style="margin-top:10px;display:flex;flex-wrap:wrap;gap:6px">${files.map(chip).join('')}</div>` : ''}
+        ${chalRemarkTrail(x.remarksList, 3)}
 
         ${isDone ? `<div style="margin-top:12px;padding-top:12px;border-top:1px dashed #e2e8f0">
           <div style="font-size:11px;font-weight:700;color:#16a34a;text-transform:uppercase">✅ Done ${x.done_at ? '· ' + x.done_at : ''} ${x.doneByName ? '· by ' + titleName(x.doneByName) : ''}</div>
@@ -13203,15 +13289,15 @@ async function loadNotifications() {
   try {
     const r = await api('/api/notifications');
     if (!r || r.error) return;
-    const over = r.overdue || [], up = r.upcoming || [], prod = r.production || [];
-    const count = over.length + up.length + prod.length;
+    const over = r.overdue || [], up = r.upcoming || [], prod = r.production || [], nw = r.newTasks || [];
+    const count = over.length + up.length + prod.length + nw.length;
     const badge = document.getElementById('notifBadge');
     if (badge) {
       badge.textContent = count > 99 ? '99+' : String(count);
       badge.style.display = count ? 'inline-flex' : 'none';
     }
     const fmtD = d => { const p = String(d || '').split('-'); return p.length === 3 ? `${p[2]}-${p[1]}-${p[0]}` : d; };
-    notifCheckNew(over, up, fmtD, r.production);   // nayi aayi ho to ghanti + Chrome alert
+    notifCheckNew(over, up, fmtD, r.production, r.newTasks);   // nayi aayi ho to ghanti + Chrome alert
     const body = document.getElementById('notifPanelBody');
     if (!body) return;
     const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
@@ -13228,6 +13314,10 @@ async function loadNotifications() {
         </div>
       </div>`;
     let html = '';
+    if (nw.length) {
+      html += `<div style="padding:8px 14px;font-size:11px;font-weight:700;color:#2563eb;background:#eff6ff;letter-spacing:.3px">🆕 NEW TASKS ASSIGNED — TODAY &amp; YESTERDAY (${nw.length})</div>`;
+      html += nw.map(t => row(t.type === 'delegation' ? '📋' : '✅', '#2563eb', esc(t.description), esc(newTaskSub(t, fmtD)))).join('');
+    }
     if (prod.length) {
       html += `<div style="padding:8px 14px;font-size:11px;font-weight:700;color:#15803d;background:#f0fdf4;letter-spacing:.3px">🏭 PRODUCTION UPDATES — LAST 3 DAYS (${prod.length})</div>`;
       html += prod.map(p => { const n = pmsNotifText(p); return row(n.icon, '#15803d', esc(n.title), esc(n.sub)); }).join('');
@@ -13335,28 +13425,41 @@ function pmsNotifText(p) {
   return { icon, who, title: `${p.label} completed — ${who}`, sub: sub.filter(Boolean).join(' • ') };
 }
 
+// Naya mila task — bell aur Chrome alert dono me yahi neeche wali line
+function newTaskSub(t, fmtD) {
+  const kind = t.type === 'delegation' ? 'Delegation' : 'Checklist';
+  const due = t.count > 1
+    ? `${t.count} tasks, ${fmtD(t.first_due)} to ${fmtD(t.last_due)}`
+    : `due: ${fmtD(t.first_due)}`;
+  const when = `assigned ${t.day === 'today' ? 'today' : 'yesterday'} ${String(t.at || '').slice(11, 16)}`.trim();
+  return [kind, t.frequency, t.by ? 'by ' + t.by : '', due, when].filter(Boolean).join(' • ');
+}
+
 // loadNotifications har baar list deta hai — jo pehli baar dikhi wahi "nayi"
-function notifCheckNew(over, up, fmtD, prod) {
+function notifCheckNew(over, up, fmtD, prod, nw) {
   if (!ME || !ME.id) return;
   const key = 'tm_notif_seen_' + ME.id;
   const items = [
     ...over.map(t => ({ k: 'o:' + t.type + ':' + t.id, t, over: true })),
     ...up.map(t => ({ k: 'u:' + t.type + ':' + t.id + ':' + t.due_date, t, over: false })),
-    ...(prod || []).map(p => ({ k: 'p:' + p.key, p }))
+    ...(prod || []).map(p => ({ k: 'p:' + p.key, p })),
+    ...(nw || []).map(n => ({ k: 'n:' + n.id, n }))
   ];
   let seen = [];
   try { seen = JSON.parse(localStorage.getItem(key) || '[]'); } catch (e) { seen = []; }
   const seenSet = new Set(Array.isArray(seen) ? seen : []);
   const fresh = items.filter(x => !seenSet.has(x.k));
-  // Production list is baar nahi aayi (null) to purani yaad rakho — wapas aane par dobara na baje
-  const keep = prod ? [] : [...seenSet].filter(k => k.startsWith('p:'));
+  // Production / naye task ki list is baar nahi aayi (null) to purani yaad rakho — wapas aane par dobara na baje
+  const keep = [...seenSet].filter(k => (!prod && k.startsWith('p:')) || (!nw && k.startsWith('n:')));
   try { localStorage.setItem(key, JSON.stringify([...items.map(x => x.k), ...keep])); } catch (e) { /* storage band */ }
   if (!fresh.length) return;
   notifRing();
-  const text = x => x.p ? pmsNotifText(x.p).title : (x.t.description || '');
+  const text = x => x.p ? pmsNotifText(x.p).title : x.n ? '🆕 ' + (x.n.description || '') : (x.t.description || '');
   if (fresh.length <= 3) {
     fresh.forEach(x => x.p
       ? notifShow('🏭 ' + x.p.label + ' completed', `${pmsNotifText(x.p).who}\n${pmsNotifText(x.p).sub}`, 'tm-' + x.k)
+      : x.n
+      ? notifShow('🆕 New task assigned', `${x.n.description || ''}\n${newTaskSub(x.n, fmtD)}`, 'tm-' + x.k)
       : notifShow(
         x.over ? '⚠️ Overdue task' : '📅 Due in 2 days',
         `${x.t.description || ''}\n${x.over ? 'Was due' : 'Due'}: ${fmtD(x.t.due_date)}`,

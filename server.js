@@ -1434,6 +1434,102 @@ app.get('/api/dashboard', requireAuth, async (req, res) => {
 });
 
 // ══════════════════════════════════════════════════════
+// NEW TASK NOTIFICATION — naya task mila to bell me (Harsh, 22 Dec 2026)
+// ══════════════════════════════════════════════════════
+// Kisi ko naya Delegation / Checklist task diya jaaye (Assign Task) to uske bell me
+// "🆕 New task assigned" aata hai — aaj aur kal (IST) tak. Delegation ka created_at
+// user ki chuni hui "assigned date" hai (peeche ki bhi ho sakti hai), isliye kab diya
+// ye wahan se pakka pata nahi chalta — assign hote hi ek chhoti row alag PG table me
+// likhte hain (notebook_items jaisi, alasql ke bahar — baaki tables par koi asar nahi).
+// Checklist ki poori series = ek row (pehli id + ginti). Khud ko diya task = kuch nahi.
+// Task delete / transfer ho jaaye, ya delegation Done ho jaaye, to bell se hat jaata hai.
+const TAN_TABLE = 'task_assign_notifs';
+let _tanReady = null;
+function tanPool() {
+  const pool = require('./pg-db')._getPool();
+  if (!_tanReady) _tanReady = (async () => {
+    try {
+      await pool.query(`CREATE TABLE IF NOT EXISTS ${TAN_TABLE} (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL,
+        task_type TEXT NOT NULL,
+        task_id INTEGER,
+        task_count INTEGER NOT NULL DEFAULT 1,
+        description TEXT NOT NULL DEFAULT '',
+        assigned_by INTEGER,
+        frequency TEXT NOT NULL DEFAULT '',
+        first_due TEXT NOT NULL DEFAULT '',
+        last_due TEXT NOT NULL DEFAULT '',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`);
+      await pool.query(`CREATE INDEX IF NOT EXISTS ${TAN_TABLE}_user_idx ON ${TAN_TABLE} (user_id, created_at)`);
+    } catch (e) {
+      // do request ek saath table banayein to ek ko "already exists" milta hai — table to ban hi gayi
+      if (!/already exists|duplicate key/i.test(String(e.message))) { _tanReady = null; throw e; }
+    }
+  })();
+  return _tanReady.then(() => pool);
+}
+// Task banne ke baad likho. Ye fail ho jaaye to bhi task bana rahe — sirf log.
+async function tanAdd(req, n) {
+  try {
+    const uid = parseInt(n.userId, 10);
+    if (!uid || uid === parseInt(req.session.userId, 10)) return;    // khud ko diya — notification nahi
+    const firstId = parseInt(n.taskId, 10);
+    const pool = await tanPool();
+    await pool.query(
+      `INSERT INTO ${TAN_TABLE} (user_id, task_type, task_id, task_count, description, assigned_by, frequency, first_due, last_due)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [uid, n.type === 'delegation' ? 'delegation' : 'checklist', Number.isFinite(firstId) ? firstId : null,
+       Math.max(1, parseInt(n.count, 10) || 1), String(n.desc || '').slice(0, 2000), parseInt(n.by, 10) || null,
+       String(n.frequency || ''), String(n.firstDue || '').slice(0, 10), String(n.lastDue || n.firstDue || '').slice(0, 10)]);
+  } catch (e) { console.error('New-task notification FAILED:', e.message); }
+}
+// Bell ke liye — aaj + kal (IST) me mile naye task, jo abhi bhi isi user ke paas hain
+async function tanList(uid) {
+  const pool = await tanPool();
+  const { rows } = await pool.query(
+    `SELECT id, task_type, task_id, task_count, description, assigned_by, frequency, first_due, last_due,
+            to_char(created_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD HH24:MI') AS at
+     FROM ${TAN_TABLE}
+     WHERE user_id = $1
+       AND created_at >= (date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') - interval '1 day') AT TIME ZONE 'Asia/Kolkata'
+     ORDER BY id DESC LIMIT 50`, [uid]);
+  if (!rows.length) return [];
+  // Delegation: abhi bhi mere naam par aur Done nahi. Checklist: series ki koi row abhi bhi mere naam par.
+  const delIds = rows.filter(r => r.task_type === 'delegation' && r.task_id != null).map(r => r.task_id);
+  const delStatus = new Map();
+  if (delIds.length) {
+    const [d] = await db.query(
+      `SELECT id, status FROM delegation_tasks WHERE assigned_to=? AND id IN (${delIds.map(() => '?').join(',')})`, [uid, ...delIds]);
+    for (const x of d) delStatus.set(String(x.id), String(x.status || ''));
+  }
+  const [us] = await db.query('SELECT id, name FROM users');
+  const nameOf = new Map(us.map(u => [String(u.id), u.name || '']));
+  const today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);   // IST
+  const out = [];
+  for (const r of rows) {
+    if (r.task_id != null) {
+      if (r.task_type === 'delegation') {
+        const st = delStatus.get(String(r.task_id));
+        if (!st || st === 'completed') continue;
+      } else {
+        const [c] = await db.query('SELECT id FROM checklist_tasks WHERE assigned_to=? AND id>=? AND id<=?',
+          [uid, r.task_id, r.task_id + (r.task_count || 1) - 1]);
+        if (!c.length) continue;
+      }
+    }
+    out.push({
+      id: r.id, type: r.task_type, description: r.description, frequency: r.frequency,
+      first_due: r.first_due, last_due: r.last_due, count: r.task_count,
+      by: nameOf.get(String(r.assigned_by)) || '', at: r.at,
+      day: String(r.at || '').slice(0, 10) === today ? 'today' : 'yesterday'
+    });
+  }
+  return out;
+}
+
+// ══════════════════════════════════════════════════════
 // NOTIFICATIONS — bell icon ke liye: user ke overdue tasks +
 // monthly/quarterly/yearly checklist jo 2 din me due hain
 // ══════════════════════════════════════════════════════
@@ -1475,7 +1571,12 @@ app.get('/api/notifications', requireAuth, async (req, res) => {
       production = null;
     }
 
-    res.json({ overdue: [...delOver, ...chkOver], upcoming, production });
+    // Naye mile task (aaj + kal). null = padh nahi paaye (browser purani yaad rakhta hai)
+    let newTasks = [];
+    try { newTasks = await tanList(uid); }
+    catch (e) { console.error('New-task notifications FAILED:', e.message); newTasks = null; }
+
+    res.json({ overdue: [...delOver, ...chkOver], upcoming, production, newTasks });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -1660,7 +1761,9 @@ app.post('/api/tasks', requireAuth, async (req, res) => {
       // created_at = user ka chuna hua assigned DATE (timestamp nahi).
       // Modal ke date-picker se aata hai; valid na ho to aaj ki date.
       const assignedDate = safeDate(req.body.assignedDate) || new Date().toISOString().slice(0,10);
-      await db.query(`INSERT INTO delegation_tasks (description,assigned_to,assigned_by,due_date,status,priority,approval,remarks,created_at) VALUES (?,?,?,?,?,?,?,?,?)`, [desc, targetUser, assignedBy, date, 'pending', priority||'low', approval||'no', remarks||'', assignedDate]);
+      const [ins] = await db.query(`INSERT INTO delegation_tasks (description,assigned_to,assigned_by,due_date,status,priority,approval,remarks,created_at) VALUES (?,?,?,?,?,?,?,?,?)`, [desc, targetUser, assignedBy, date, 'pending', priority||'low', approval||'no', remarks||'', assignedDate]);
+      // 🔔 Jise mila uske bell me "New task assigned"
+      await tanAdd(req, { userId: targetUser, type: 'delegation', taskId: ins && ins.insertId, desc, by: assignedBy, firstDue: date });
       // 📧 Send delegation email (non-blocking — fire and forget)
       (async () => {
         const target = await getNotifyTarget(targetUser);
@@ -1681,7 +1784,8 @@ app.post('/api/tasks', requireAuth, async (req, res) => {
         );
       })();
     } else {
-      await db.query(`INSERT INTO checklist_tasks (description,assigned_to,assigned_by,due_date,status,priority,remarks) VALUES (?,?,?,?,?,?,?)`, [desc, targetUser, req.session.userId, date, 'pending', priority||'low', remarks||'']);
+      const [ins] = await db.query(`INSERT INTO checklist_tasks (description,assigned_to,assigned_by,due_date,status,priority,remarks) VALUES (?,?,?,?,?,?,?)`, [desc, targetUser, req.session.userId, date, 'pending', priority||'low', remarks||'']);
+      await tanAdd(req, { userId: targetUser, type: 'checklist', taskId: ins && ins.insertId, desc, by: req.session.userId, firstDue: date });
     }
     res.json({ success: true });
   } catch (err) { res.status(500).json({ error: err.message }); }
@@ -1787,7 +1891,11 @@ app.post('/api/tasks/bulk-checklist', requireAuth, requireAdmin, async (req, res
     catch (e) { finalDates = dates; }  // user/holidays na padh paaye to jaisi aayi waisi
     if (!finalDates.length) return res.status(400).json({ error: 'Koi working din nahi mila — weekly off / chhutti check karo' });
     const values = finalDates.map(date => [desc, parseInt(assignedTo), req.session.userId, date, 'pending', priority||'low', remarks||'', freq]);
-    await db.query(`INSERT INTO checklist_tasks (description,assigned_to,assigned_by,due_date,status,priority,remarks,frequency) VALUES ?`, [values]);
+    const [ins] = await db.query(`INSERT INTO checklist_tasks (description,assigned_to,assigned_by,due_date,status,priority,remarks,frequency) VALUES ?`, [values]);
+    // 🔔 Poori series ek hi notification (pehli id se finalDates.length rows)
+    const sorted = finalDates.map(d => String(d).slice(0, 10)).sort();
+    await tanAdd(req, { userId: assignedTo, type: 'checklist', taskId: ins && ins.insertId, count: finalDates.length, desc,
+      by: req.session.userId, frequency: freq, firstDue: sorted[0], lastDue: sorted[sorted.length - 1] });
     res.json({ success: true, count: finalDates.length });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
@@ -4801,9 +4909,20 @@ app.get('/api/challenges', requireAuth, requireChallengeAccess, async (req, res)
        LEFT JOIN users u2 ON c.created_by = u2.id
        LEFT JOIN users u3 ON c.done_by = u3.id
        ORDER BY c.id DESC`);
+    // 💬 Remarks — har challenge ke saare remarks (purane pehle)
+    const byChal = new Map();
+    try {
+      const [rms] = await db.query('SELECT * FROM challenge_remarks ORDER BY id ASC');
+      for (const m of rms) {
+        const k = String(m.challenge_id);
+        if (!byChal.has(k)) byChal.set(k, []);
+        byChal.get(k).push({ id: m.id, remark: m.remark, by: m.entered_by_name || '', at: m.created_at || '' });
+      }
+    } catch (e) { console.error('challenge_remarks read:', e.message); }
     for (const r of rows) {
       try { r.filesList = JSON.parse(r.files || '[]') || []; } catch (e) { r.filesList = []; }
       try { r.doneFilesList = JSON.parse(r.done_files || '[]') || []; } catch (e) { r.doneFilesList = []; }
+      r.remarksList = byChal.get(String(r.id)) || [];
     }
     res.json(rows);
   } catch (err) { res.status(500).json({ error: err.message }); }
@@ -4842,6 +4961,24 @@ app.post('/api/challenges/:id/done', requireAuth, requireChallengeAccess, async 
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
+// 💬 Remarks — card ke Remarks button se, kabhi bhi (Pending ya Completed), jitni baar chaho.
+// Har remark alag row; challenge ki apni row nahi badalti.
+app.post('/api/challenges/:id/remarks', requireAuth, requireChallengeAccess, async (req, res) => {
+  try {
+    const [rows] = await db.query('SELECT id FROM challenges WHERE id=?', [req.params.id]);
+    if (!rows[0]) return res.status(404).json({ error: 'Challenge not found' });
+    const remark = String((req.body || {}).remark || '').trim();
+    if (!remark) return res.status(400).json({ error: 'Please write a remark' });
+    if (remark.length > 3000) return res.status(400).json({ error: 'Remark is too long (max 3000 characters)' });
+    const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const [me] = await db.query('SELECT name FROM users WHERE id=? LIMIT 1', [req.session.userId]);
+    await db.query(
+      `INSERT INTO challenge_remarks (challenge_id,remark,entered_by,entered_by_name,created_at) VALUES (?,?,?,?,?)`,
+      [String(rows[0].id), remark, req.session.userId, me[0]?.name || '', now]);
+    res.json({ success: true });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 // Update — status/resolution/details/files
 app.put('/api/challenges/:id', requireAuth, requireChallengeAccess, async (req, res) => {
   try {
@@ -4864,6 +5001,7 @@ app.put('/api/challenges/:id', requireAuth, requireChallengeAccess, async (req, 
 // Delete — admin only
 app.delete('/api/challenges/:id', requireAuth, requireAdmin, async (req, res) => {
   try {
+    await db.query('DELETE FROM challenge_remarks WHERE challenge_id=?', [String(req.params.id)]);   // uske remarks bhi
     await db.query('DELETE FROM challenges WHERE id=?', [req.params.id]);
     res.json({ success: true });
   } catch (err) { res.status(500).json({ error: err.message }); }
