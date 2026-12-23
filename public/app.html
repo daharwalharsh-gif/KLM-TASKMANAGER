@@ -6901,8 +6901,9 @@ function chalRemarkTime(v) {
     hour: '2-digit', minute: '2-digit', hour12: true });
 }
 // max diya ho to sirf aakhri itne (card par); popup / modal me saare.
-// scrollId diya ho to list us id ke andar scroll hoti hai (heading upar tiki rahe)
-function chalRemarkTrail(list, max, scrollId) {
+// scrollId diya ho to list us id ke andar scroll hoti hai (heading upar tiki rahe).
+// chalId diya ho to har remark par 🗑 — sirf apne remark par (admin ko sab par)
+function chalRemarkTrail(list, max, scrollId, chalId) {
   const all = Array.isArray(list) ? list : [];
   if (!all.length) return '';
   const shown = max ? all.slice(-max) : all;
@@ -6912,11 +6913,39 @@ function chalRemarkTrail(list, max, scrollId) {
       ? ` <span style="font-weight:500;text-transform:none;color:#94a3b8">· latest ${shown.length} shown — open 💬 Remarks to see all</span>` : ''}</div>
     <div ${scrollId ? `id="${scrollId}" style="max-height:240px;overflow:auto"` : ''}>
     ${shown.map((m, i) => `<div style="padding:6px 0;${i ? 'border-top:1px dashed #e2e8f0' : ''}">
-       <div style="font-size:11px;color:#94a3b8">${escapeHtml(titleName(m.by || '') || '—')} · ${chalRemarkTime(m.at)}</div>
+       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+         <div style="font-size:11px;color:#94a3b8">${escapeHtml(titleName(m.by || '') || '—')} · ${chalRemarkTime(m.at)}</div>
+         ${chalId && chalCanDelRemark(m) ? `<button type="button" class="chal-rm-del" title="Delete this remark"
+           onclick="event.stopPropagation();deleteChallengeRemark(${Number(chalId)},${Number(m.id)})"
+           style="flex-shrink:0;background:#fef2f2;border:1px solid #fecaca;color:#dc2626;border-radius:7px;padding:2px 8px;font-size:11px;cursor:pointer;line-height:1.5">🗑 Delete</button>` : ''}
+       </div>
        <div style="font-size:13px;color:#1e293b;white-space:pre-wrap;word-break:break-word;margin-top:2px">${escapeHtml(m.remark || '')}</div>
      </div>`).join('')}
     </div>
   </div>`;
+}
+function chalCanDelRemark(m) {
+  return !!(ME && (ME.role === 'admin' || String(m.byId || '') === String(ME.id)));
+}
+// 🗑 sirf wo ek remark hatao (challenge nahi) — poochh kar
+async function deleteChallengeRemark(chalId, rid) {
+  if (!confirm('Delete this remark?')) return;
+  const r = await api(`/api/challenges/${chalId}/remarks/${rid}`, 'DELETE');
+  if (!r || r.error) { showToast((r && r.error) || 'Could not delete — please try again', 'error'); return; }
+  showToast('🗑 Remark deleted');
+  const data = await api('/api/challenges');
+  if (!Array.isArray(data)) return;
+  _challenges = data; renderChallenges();
+  // Remarks popup khula ho to uski list bhi taaza (likha hua naya text waisa hi rahe)
+  if (document.getElementById('chalRemarkModal').classList.contains('open') &&
+      String(document.getElementById('chalRemarkId').value) === String(chalId)) chalFillRemarkHistory(chalId);
+}
+function chalFillRemarkHistory(id) {
+  const x = _challenges.find(c => String(c.id) === String(id));
+  document.getElementById('chalRemarkHistory').innerHTML = (x && chalRemarkTrail(x.remarksList, 0, 'chalRemarkScroll', x.id)) ||
+    '<div style="font-size:12px;color:#94a3b8">No remarks yet — write the first one below.</div>';
+  const sc = document.getElementById('chalRemarkScroll');
+  if (sc) sc.scrollTop = sc.scrollHeight;   // sabse naya remark dikhe
 }
 function openChallengeRemark(id) {
   const x = _challenges.find(c => String(c.id) === String(id));
@@ -6925,11 +6954,8 @@ function openChallengeRemark(id) {
   document.getElementById('chalRemarkParty').innerHTML = `Party: <b style="color:#1e293b">${escapeHtml(x.party_name || '—')}</b>`;
   document.getElementById('chalRemarkText').value = '';
   document.getElementById('chalRemarkErr').style.display = 'none';
-  document.getElementById('chalRemarkHistory').innerHTML = chalRemarkTrail(x.remarksList, 0, 'chalRemarkScroll') ||
-    '<div style="font-size:12px;color:#94a3b8">No remarks yet — write the first one below.</div>';
   document.getElementById('chalRemarkModal').classList.add('open');
-  const sc = document.getElementById('chalRemarkScroll');
-  if (sc) sc.scrollTop = sc.scrollHeight;   // sabse naya remark dikhe
+  chalFillRemarkHistory(x.id);
   setTimeout(() => document.getElementById('chalRemarkText').focus(), 50);
 }
 async function submitChallengeRemark() {
@@ -9195,7 +9221,7 @@ function renderChallenges() {
         <div style="margin-top:10px;font-size:13px;color:#1e293b"><strong style="color:#64748b;font-size:11px;text-transform:uppercase">Challenge</strong><div style="margin-top:3px">${x.description || '—'}</div></div>
         ${x.proposed_resolution ? `<div style="margin-top:10px;font-size:13px;color:#1e293b"><strong style="color:#64748b;font-size:11px;text-transform:uppercase">Proposed Resolution</strong><div style="margin-top:3px">${x.proposed_resolution}</div></div>` : ''}
         ${files.length ? `<div style="margin-top:10px;display:flex;flex-wrap:wrap;gap:6px">${files.map(chip).join('')}</div>` : ''}
-        ${chalRemarkTrail(x.remarksList, 3)}
+        ${chalRemarkTrail(x.remarksList, 3, '', x.id)}
 
         ${isDone ? `<div style="margin-top:12px;padding-top:12px;border-top:1px dashed #e2e8f0">
           <div style="font-size:11px;font-weight:700;color:#16a34a;text-transform:uppercase">✅ Done ${x.done_at ? '· ' + x.done_at : ''} ${x.doneByName ? '· by ' + titleName(x.doneByName) : ''}</div>

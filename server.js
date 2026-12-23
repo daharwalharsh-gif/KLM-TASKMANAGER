@@ -4916,7 +4916,7 @@ app.get('/api/challenges', requireAuth, requireChallengeAccess, async (req, res)
       for (const m of rms) {
         const k = String(m.challenge_id);
         if (!byChal.has(k)) byChal.set(k, []);
-        byChal.get(k).push({ id: m.id, remark: m.remark, by: m.entered_by_name || '', at: m.created_at || '' });
+        byChal.get(k).push({ id: m.id, remark: m.remark, by: m.entered_by_name || '', byId: String(m.entered_by ?? ''), at: m.created_at || '' });
       }
     } catch (e) { console.error('challenge_remarks read:', e.message); }
     for (const r of rows) {
@@ -4975,6 +4975,20 @@ app.post('/api/challenges/:id/remarks', requireAuth, requireChallengeAccess, asy
     await db.query(
       `INSERT INTO challenge_remarks (challenge_id,remark,entered_by,entered_by_name,created_at) VALUES (?,?,?,?,?)`,
       [String(rows[0].id), remark, req.session.userId, me[0]?.name || '', now]);
+    res.json({ success: true });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// 🗑 Remark delete — sirf wo ek remark (challenge nahi). Apna remark likhne wala hi; admin kisi ka bhi.
+app.delete('/api/challenges/:id/remarks/:rid', requireAuth, requireChallengeAccess, async (req, res) => {
+  try {
+    const [rows] = await db.query('SELECT * FROM challenge_remarks WHERE id=?', [req.params.rid]);
+    const m = rows[0];
+    if (!m || String(m.challenge_id) !== String(req.params.id)) return res.status(404).json({ error: 'Remark not found' });
+    if (req.session.role !== 'admin' && String(m.entered_by) !== String(req.session.userId)) {
+      return res.status(403).json({ error: 'You can delete only your own remarks' });
+    }
+    await db.query('DELETE FROM challenge_remarks WHERE id=?', [m.id]);
     res.json({ success: true });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
