@@ -6667,6 +6667,13 @@ const KP_CHK_TAB = 'OPREATION CHECK SHEET';
 const KP_FIN_TAB = 'FINAL ISSUE & RECEIVED DEMO';
 const kpKey = s => kpNorm(s).replace(/[^A-Z0-9]/g, '');
 const KP_CHK_F = ['buyer', 'style', 'product', 'line'];
+// Operation ka milaan OPERATION NO se (Harsh, 23 Dec 2026). Pehle naam se hota tha aur kpKey Hindi akshar hata deta tha —
+// "U फोम + नीटलोन पैडिंग करना" (20) aur "बैक U फोम चिपकाना" (4) dono "U" ban jaate the, isliye 20 ki entry par 4 ka
+// error aata tha; poore Hindi naam wale operation ("पाम बनाना") khaali ban kar check hi nahi hote the. Ab: dono taraf
+// OPERATION NO ho to wahi milta hai; kisi ek me na ho tabhi naam se (Hindi akshar + matra rakh kar, space/chinh hata kar).
+const kpOpNo = v => { const t = String(v == null ? '' : v).trim(); if (!t) return ''; const n = parseFloat(t.replace(/[^0-9.\-]/g, '')); return Number.isFinite(n) ? String(n) : kpKey(t); };
+const kpOpName = s => kpNorm(s).normalize('NFC').replace(/[^\p{L}\p{M}\p{N}]/gu, '');
+const kpSameOp = (a, b) => (a.no && b.no) ? a.no === b.no : (a.nk !== '' && a.nk === b.nk);
 async function kpQtyCheck(api, sid, props, rows) {
   const none = { checked: 0, over: [], unmatched: [] };
   const chkP = props.find(p => kpNorm(p.title) === KP_CHK_TAB) || props.find(p => /^OP(E|RE)RATIONCHECK/.test(kpKey(p.title)));
@@ -6694,11 +6701,11 @@ async function kpQtyCheck(api, sid, props, rows) {
   cv.slice(ch + 1).forEach((row, i) => {
     const g = k => s(row, C[k]); if (!full(g)) return;
     const k = skey(g), q = kpNum(g('issue')), n = ch + 2 + i;
-    const x = sty.get(k) || { issue: 0, pi: '', row: n, ops: new Map() };
+    const x = sty.get(k) || { issue: 0, pi: '', row: n, ops: [] };
     if (!x.issue && q > 0) { x.issue = q; x.row = n; }
     if (!x.pi && g('pi')) x.pi = g('pi');
-    const ok = kpKey(g('op'));
-    if (ok && !x.ops.has(ok)) x.ops.set(ok, { issue: q > 0 ? q : 0, pi: g('pi'), row: n, op: g('op'), opNo: g('opNo') });
+    const o = { no: kpOpNo(g('opNo')), nk: kpOpName(g('op')), issue: q > 0 ? q : 0, pi: g('pi'), row: n, op: g('op'), opNo: g('opNo') };
+    if ((o.no || o.nk) && !x.ops.some(p => kpSameOp(p, o))) x.ops.push(o);
     sty.set(k, x);
   });
   // style ki row hi na ho: OPREATION CHECK SHEET ke ACTUAL ISSUE QTY formula jaisa — FINAL ISSUE ke is mahine wale
@@ -6714,21 +6721,21 @@ async function kpQtyCheck(api, sid, props, rows) {
     if (iq >= 0) fv.slice(fh + 1).forEach(row => { const g = k => s(row, F[k]), q = kpNum(s(row, iq)); if (q && full(g)) fin.set(skey(g), (fin.get(skey(g)) || 0) + q); });
   }
   const D = { buyer: di('BUYER NAME', 'BUYER'), style: di('STYLE'), product: di('PRODUCT NAME'), line: di('LINE MAN'), op: di('OPERATION'), opNo: di('OPERATION NO'), pcs: di('NO OF PCS') };
-  const rec = g => ({ k: skey(g), full: full(g), op: kpKey(g('op')), name: g('op'), opNo: g('opNo'), pcs: kpNum(g('pcs')),
+  const rec = g => ({ k: skey(g), full: full(g), no: kpOpNo(g('opNo')), nk: kpOpName(g('op')), name: g('op'), opNo: g('opNo'), pcs: kpNum(g('pcs')),
     buyer: g('buyer'), style: g('style'), product: g('product'), line: g('line') });
-  const before = dv.slice(dh + 1).map(row => rec(k => s(row, D[k]))).filter(d => d.op && d.pcs);
+  const before = dv.slice(dh + 1).map(row => rec(k => s(row, D[k]))).filter(d => (d.no || d.nk) && d.pcs);
   const NK = { buyer: 'BUYER NAME', style: 'STYLE', product: 'PRODUCT NAME', line: 'LINE MAN', op: 'OPERATION', opNo: 'OPERATION NO', pcs: 'NO OF PCS' };
-  const now = rows.map(x => rec(k => String(x[NK[k]] == null ? '' : x[NK[k]]).trim())).filter(d => d.op && d.pcs);
-  // ek entry me ek operation kai dates par = jod kar
+  const now = rows.map(x => rec(k => String(x[NK[k]] == null ? '' : x[NK[k]]).trim())).filter(d => (d.no || d.nk) && d.pcs);
+  // ek entry me ek operation kai dates par = jod kar (OPERATION NO se; na ho to naam se)
   const groups = new Map();
-  now.forEach(d => { const id = d.k + '#' + d.op, g = groups.get(id); if (g) g.pcs += d.pcs; else groups.set(id, { ...d }); });
+  now.forEach(d => { const id = d.k + '#' + (d.no ? 'N' + d.no : 'T' + d.nk), g = groups.get(id); if (g) g.pcs += d.pcs; else groups.set(id, { ...d }); });
   const over = [], unmatched = new Set(); let checked = 0;
   for (const d of groups.values()) {
-    const st = sty.get(d.k), o = st && st.ops.get(d.op);
+    const st = sty.get(d.k), o = st && st.ops.find(p => kpSameOp(p, d));
     const issue = (o && o.issue) || (st && st.issue) || (d.full && fin.get(d.k)) || 0;
     if (!(issue > 0)) { unmatched.add(d.style || d.name); continue; }
     checked++;
-    const done = before.reduce((a, b) => a + (b.k === d.k && b.op === d.op ? b.pcs : 0), 0), total = done + d.pcs;
+    const done = before.reduce((a, b) => a + (b.k === d.k && kpSameOp(b, d) ? b.pcs : 0), 0), total = done + d.pcs;
     if (total > issue + 1e-9) over.push({ row: o ? o.row : st ? st.row : 0, pi: (o && o.pi) || (st && st.pi) || '', issue, buyer: d.buyer, style: d.style,
       product: d.product, line: d.line, op: (o && o.op) || d.name, opNo: (o && o.opNo) || d.opNo, already: done, now: d.pcs, total, check: issue - total });
   }
