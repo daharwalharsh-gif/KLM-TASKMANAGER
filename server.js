@@ -7117,6 +7117,102 @@ app.post('/api/ratelist/gsheet', requireAuth, requireRateListEdit, async (req, r
 app.get('/api/ratelist/gsheet-info', requireAuth, requireRateListEdit, (req, res) =>
   res.json({ url: `https://docs.google.com/spreadsheets/d/${KP_SHEET_ID}/edit?gid=${KP_GID}#gid=${KP_GID}`, tab: KP_TAB, columns: [...KP_COLS, ...KP_EXTRA] }));
 
+// ── Master Rate List -> "📦 Final Issue & Received" tab (Harsh, 29 Dec 2026) ──
+// KARIGER PAYMENT VOUCHER ke "FINAL ISSUE & RECEIVED DEMO" tab ki SIRF wo rows jinme C (PI# NO), P (PMS ACTUAL
+// CUTTING QTY) ya Q (ACTUAL ISSUE QTY) abhi khaali hai — jo row poori bhar chuki wo nahi dikhti. App se sirf wahi
+// khaali khaane bharte hain: bhara hua khaana kabhi nahi badalta (Save par sheet dobara padh kar dekhte hain; beech me
+// kisi ne bhar diya ho to chhod dete hain), baaki columns / formulas (N, T, U ...) ko haath nahi lagate, naya row nahi.
+// Row pehchaan = S.NO + Issue Date + Buyer + Style — sheet me row upar-neeche hui ho to us row me kuch nahi likhte.
+const FIN_GID = 498156297;
+function finLayout(v) {
+  const hr = v.findIndex((row, i) => i < 10 && (row || []).some(c => kpNorm(c) === 'PI# NO') && (row || []).some(c => /CUTTING QTY/.test(kpNorm(c))));
+  if (hr < 0) return null;
+  const H = v[hr].map(kpNorm), at = (n, from) => H.findIndex((h, i) => i >= (from || 0) && h === n);
+  const cut = H.findIndex(h => /^PMS ?ACTUAL CUTTING QTY$/.test(h));
+  const issue = cut >= 0 ? at('ACTUAL ISSUE QTY', cut + 1) : -1;   // J wala ACTUAL ISSUE QTY pichhle mahine ka — Q chahiye
+  const C = { sno: at('S.NO'), date: at('ISSUE DATE'), pi: at('PI# NO'), buyer: at('BUYER NAME'), style: at('STYLE'),
+    product: at('PRODUCT NAME'), line: at('LINE MAN'), cut, issue, recv: issue >= 0 ? at('RECEIVED QTY', issue + 1) : -1,
+    bal: issue >= 0 ? at('BALANCE QTY', issue + 1) : -1 };
+  if (C.pi < 0 || C.cut < 0 || C.issue < 0 || C.style < 0) return null;
+  return { hr, C };
+}
+const finCell = (row, i) => i < 0 ? '' : String((row || [])[i] == null ? '' : row[i]).trim();
+const finKey = (row, C) => ['sno', 'date', 'buyer', 'style'].map(k => kpKey(finCell(row, C[k]))).join('|');
+const FIN_FIELDS = ['pi', 'cut', 'issue'];
+async function finReadTab(api) {
+  const r = await api.spreadsheets.values.get({ spreadsheetId: KP_SHEET_ID, range: `'${KP_FIN_TAB}'!A1:Z`, valueRenderOption: 'FORMATTED_VALUE' });
+  const v = r.data.values || [], L = finLayout(v);
+  if (!L) throw new Error(`Heading row (PI# NO … PMS ACTUAL CUTTING QTY) not found in the "${KP_FIN_TAB}" tab`);
+  return { v, ...L };
+}
+// koi bhi pehchaan wala khaana bhara ho tabhi data ki row (khaali / faltu rows nahi)
+const finIsData = (row, C) => ['date', 'buyer', 'style'].some(k => finCell(row, C[k]) !== '');
+function finPending(t) {
+  const { v, hr, C } = t, rows = [], pis = new Set();
+  v.slice(hr + 1).forEach((row, i) => {
+    if (!finIsData(row, C)) return;
+    const pi = finCell(row, C.pi); if (pi) pis.add(pi);
+    if (FIN_FIELDS.every(f => finCell(row, C[f]) !== '')) return;          // poori bhari — nahi dikhani
+    const g = k => finCell(row, C[k]);
+    rows.push({ row: hr + 2 + i, key: finKey(row, C), sno: g('sno'), date: g('date'), pi: g('pi'), buyer: g('buyer'), style: g('style'),
+      product: g('product'), line: g('line'), cut: g('cut'), issue: g('issue'), recv: g('recv'), bal: g('bal') });
+  });
+  return { rows, pis: [...pis].sort() };
+}
+app.get('/api/ratelist/final-issue', requireAuth, requireRateListEdit, async (req, res) => {
+  try {
+    const t = await finReadTab(await getSheetsClient(['https://www.googleapis.com/auth/spreadsheets.readonly']));
+    res.json({ ...finPending(t), title: finCell(t.v[0], 0), tab: KP_FIN_TAB,
+      url: `https://docs.google.com/spreadsheets/d/${KP_SHEET_ID}/edit?gid=${FIN_GID}#gid=${FIN_GID}` });
+  } catch (err) { console.error('Final issue read FAILED:', err.message); res.status(500).json({ error: err.message }); }
+});
+// items: [{ row, key, pi?, cut?, issue? }] — sirf bhare hue (non-empty) field likhe jaate hain, aur wo bhi tabhi jab sheet
+// me wo khaana abhi bhi khaali ho
+async function finSave(api, items) {
+  const t = await finReadTab(api), { v, C } = t, colL = i => String.fromCharCode(65 + i);
+  const data = [], skipped = [], rowsDone = new Set();
+  const NAME = { pi: 'PI# NO', cut: 'PMS ACTUAL CUTTING QTY', issue: 'ACTUAL ISSUE QTY' };
+  for (const it of items) {
+    const cur = v[it.row - 1];
+    if (!cur || !finIsData(cur, C) || finKey(cur, C) !== it.key) { skipped.push({ row: it.row, style: it.style || '', reason: 'This row moved or changed in the sheet — refresh and fill it again' }); continue; }
+    for (const f of FIN_FIELDS) {
+      if (it[f] === undefined) continue;
+      if (finCell(cur, C[f]) !== '') { skipped.push({ row: it.row, style: finCell(cur, C.style), field: NAME[f], reason: `${NAME[f]} was already filled in the sheet (${finCell(cur, C[f])}) — not changed` }); continue; }
+      data.push({ range: `'${KP_FIN_TAB}'!${colL(C[f])}${it.row}`, values: [[it[f]]] });
+      rowsDone.add(it.row);
+    }
+  }
+  if (data.length) await api.spreadsheets.values.batchUpdate({ spreadsheetId: KP_SHEET_ID, requestBody: { valueInputOption: 'RAW', data } });
+  return { cells: data.length, rows: rowsDone.size, skipped };
+}
+app.post('/api/ratelist/final-issue', requireAuth, requireRateListEdit, async (req, res) => {
+  try {
+    const raw = Array.isArray((req.body || {}).items) ? req.body.items : null;
+    if (!raw || !raw.length) return res.status(400).json({ error: 'Nothing to save — fill at least one empty box' });
+    if (raw.length > 300) return res.status(400).json({ error: 'Too many rows in one save' });
+    const items = [], bad = [];
+    for (const x of raw) {
+      const row = parseInt(x && x.row, 10);
+      if (!(row > 1) || typeof x.key !== 'string') return res.status(400).json({ error: 'Invalid row' });
+      const it = { row, key: x.key, style: String(x.style || '').slice(0, 200) };
+      const pi = String(x.pi == null ? '' : x.pi).trim().replace(/\s+/g, ' ').toUpperCase();
+      if (pi) { if (pi.length > 60) bad.push(`${it.style}: PI# NO is too long`); else it.pi = pi; }
+      for (const f of ['cut', 'issue']) {
+        const s = String(x[f] == null ? '' : x[f]).trim().replace(/,/g, '');
+        if (!s) continue;
+        const n = Number(s);
+        if (!Number.isFinite(n) || n < 0 || !/^\d*\.?\d+$/.test(s)) bad.push(`${it.style}: ${f === 'cut' ? 'PMS Actual Cutting Qty' : 'Actual Issue Qty'} must be a number`);
+        else it[f] = n;
+      }
+      if (FIN_FIELDS.some(f => it[f] !== undefined)) items.push(it);
+    }
+    if (bad.length) return res.status(400).json({ error: bad.slice(0, 5).join(' · ') + (bad.length > 5 ? ` · +${bad.length - 5} more` : '') });
+    if (!items.length) return res.status(400).json({ error: 'Nothing to save — fill at least one empty box' });
+    const r = await finSave(await getSheetsClient(['https://www.googleapis.com/auth/spreadsheets']), items);
+    res.json({ success: true, ...r });
+  } catch (err) { console.error('Final issue save FAILED:', err.message); res.status(500).json({ error: err.message }); }
+});
+
 // ══════════════════════════════════════════════════════
 // NOTEBOOK — har user ki apni notebook (Harsh, 15 Dec 2026)
 // ══════════════════════════════════════════════════════

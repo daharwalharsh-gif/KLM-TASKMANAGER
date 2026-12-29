@@ -2233,6 +2233,7 @@ tbody tr:last-child td{border-bottom:none;}
     <div style="display:flex;gap:8px;margin-bottom:16px">
       <div class="tab-group">
         <div class="tab active" id="rlTabGs" data-rl-edit onclick="rlTab('gs',this)">📤 Voucher Data Entry Form</div>
+        <div class="tab" id="rlTabFin" data-rl-edit onclick="rlTab('fin',this)">📦 Final Issue &amp; Received</div>
         <div class="tab" id="rlTabForm" onclick="rlTab('form',this)">📝 Cost Sheet Print out</div>
         <div class="tab" id="rlTabCost" onclick="rlTab('cost',this)">🧾 Cost Sheet</div>
         <div class="tab" id="rlTabRevised" onclick="rlTab('revised',this)">🔄 Revised</div>
@@ -2242,6 +2243,8 @@ tbody tr:last-child td{border-bottom:none;}
 
     <!-- ── Voucher Data Entry Form tab (pehle "Cost Sheet Google Sheet") ── -->
     <div id="gsWrapOuter" style="display:none"><div id="gsWrap"></div></div>
+    <!-- ── Final Issue & Received tab — FINAL ISSUE & RECEIVED DEMO ki khaali C / P / Q bharna (29 Dec 2026) ── -->
+    <div id="finWrapOuter" style="display:none"><div id="finWrap"></div></div>
 
     <!-- ── EDITOR ── -->
     <div id="rlFormWrap">
@@ -7419,23 +7422,25 @@ function rlApplyPrintAccess() {
 }
 
 function rlTab(which, el) {
-  if (rlTwoTabs() && which !== 'gs' && which !== 'form') { which = 'form'; el = null; }
+  if (rlTwoTabs() && which !== 'gs' && which !== 'fin' && which !== 'form') { which = 'form'; el = null; }
   // Jinke paas print out tab ka access nahi, unhe Cost Sheet par bhej do
   if (which === 'form' && !canSeeRlPrint()) which = 'cost';
-  if (which === 'gs' && !rlCanEdit()) which = 'cost';
+  if ((which === 'gs' || which === 'fin') && !rlCanEdit()) which = 'cost';
   if (_rlCur) _rlKeep[_rlCur.kind] = _rlCur;      // jo khula tha wo sambhal lo
   _rlView = which;
   document.querySelectorAll('#page-ratelist .tab-group .tab').forEach(t => t.classList.remove('active'));
   const t = el || document.getElementById(
-    which === 'form' ? 'rlTabForm' : which === 'cost' ? 'rlTabCost' : which === 'gs' ? 'rlTabGs'
+    which === 'form' ? 'rlTabForm' : which === 'cost' ? 'rlTabCost' : which === 'gs' ? 'rlTabGs' : which === 'fin' ? 'rlTabFin'
       : which === 'revised' ? 'rlTabRevised' : 'rlTabDone');
   if (t) t.classList.add('active');
-  const isCost = which === 'cost', isGs = which === 'gs', isEditor = which === 'form' || isCost;
+  const isCost = which === 'cost', isGs = which === 'gs', isFin = which === 'fin', isEditor = which === 'form' || isCost;
   document.getElementById('gsWrapOuter').style.display = isGs ? '' : 'none';
+  document.getElementById('finWrapOuter').style.display = isFin ? '' : 'none';
   document.getElementById('rlFormWrap').style.display = isEditor ? '' : 'none';
-  document.getElementById('rlListWrap').style.display = (isEditor || isGs) ? 'none' : '';
+  document.getElementById('rlListWrap').style.display = (isEditor || isGs || isFin) ? 'none' : '';
   const ha = document.getElementById('rlHeadActs'); if (ha) ha.innerHTML = '';   // Voucher ke buttons sirf Voucher tab par
   if (isGs) { gsOpen(); return; }
+  if (isFin) { finOpen(); return; }
   // "New" button wapas — sirf Cost Sheet Print out aur Cost Sheet tab par, aur sirf admin ko (Harsh, 27 Oct 2026)
   if (ha && isEditor && rlCanEdit())
     ha.innerHTML = '<button class="btn btn-outline btn-sm" onclick="rlNew()" id="rlNewBtn"></button>';
@@ -21547,6 +21552,155 @@ function gsQtyOverShow(list) {
     ${qtyHtml}
     <div style="margin-top:14px;text-align:right"><button class="btn btn-primary" onclick="closeModal('gsQtyModal')">OK</button></div></div>`;
   m.classList.add('open');
+}
+
+// ══════════════════════════════════════════════════════
+// 📦 FINAL ISSUE & RECEIVED (Master Rate List, Harsh 29 Dec 2026)
+// Sheet ke "FINAL ISSUE & RECEIVED DEMO" tab ki sirf wo rows jinme C (PI# NO), P (PMS ACTUAL CUTTING QTY) ya
+// Q (ACTUAL ISSUE QTY) khaali hai. Khaali box bharo -> Save: sirf wahi khaane sheet me jaate hain, bhara hua kuch nahi
+// badalta. Poori bhar gayi row list se hat jaati hai.
+// ══════════════════════════════════════════════════════
+const _fin = { rows: [], pis: [], edits: {}, q: '', show: 'all', loaded: 0, loading: false, err: '', url: '', title: '' };
+const FIN_F = [['pi', 'PI# NO'], ['cut', 'PMS Actual Cutting Qty'], ['issue', 'Actual Issue Qty']];
+const finId = x => x.row + '|' + x.key;
+async function finOpen(force) {
+  finRender();
+  if (_fin.loading || (!force && _fin.loaded && Date.now() - _fin.loaded < 120000)) return;
+  _fin.loading = true; _fin.err = ''; finRender();
+  const r = await api('/api/ratelist/final-issue');
+  _fin.loading = false;
+  if (!r || r.error) { _fin.err = (r && r.error) || 'Could not load the sheet'; finRender(); return; }
+  _fin.rows = r.rows || []; _fin.pis = r.pis || []; _fin.url = r.url || ''; _fin.title = r.title || ''; _fin.loaded = Date.now();
+  // jo row ab list me nahi (sheet me bhar gayi / hat gayi) uska likha hua bhi hatao
+  const live = new Set(_fin.rows.map(finId));
+  Object.keys(_fin.edits).forEach(k => { if (!live.has(k)) delete _fin.edits[k]; });
+  finRender();
+}
+function finMissing(x, f) { return String(x[f] || '').trim() === ''; }
+function finVisible() {
+  const q = _fin.q.trim().toLowerCase();
+  return _fin.rows.map((x, i) => ({ x, i })).filter(({ x }) =>
+    (_fin.show === 'all' || finMissing(x, _fin.show)) &&
+    (!q || [x.pi, x.buyer, x.style, x.product, x.line, x.date, x.sno].some(v => String(v || '').toLowerCase().includes(q))));
+}
+function finFilledCount() {
+  return Object.values(_fin.edits).reduce((n, e) => n + FIN_F.filter(([f]) => String(e[f] || '').trim()).length, 0);
+}
+function finRender() {
+  const w = document.getElementById('finWrap'); if (!w) return;
+  const ha = document.getElementById('rlHeadActs');
+  if (ha && _rlView === 'fin') ha.innerHTML = `
+      <a class="btn btn-outline btn-sm" target="_blank" rel="noopener" style="text-decoration:none" href="${escapeHtml(_fin.url || '#')}">📄 Open Google Sheet ↗</a>
+      <button class="btn btn-outline btn-sm" onclick="finOpen(true)" ${_fin.loading ? 'disabled' : ''}>↻ Refresh</button>
+      <button class="btn btn-primary btn-sm" id="finSaveBtn" onclick="finSave()">💾 Save to Google Sheet</button>`;
+  const R = _fin.rows, miss = f => R.filter(x => finMissing(x, f)).length;
+  const status = _fin.loading && !R.length ? '<div class="fin-msg">⏳ Loading the FINAL ISSUE &amp; RECEIVED DEMO tab…</div>'
+    : _fin.err ? `<div class="fin-msg" style="color:#b91c1c">⚠ ${escapeHtml(_fin.err)}</div>`
+    : _fin.loaded && !R.length ? '<div class="fin-msg">✅ Every row in the FINAL ISSUE &amp; RECEIVED DEMO tab already has PI# NO, PMS Actual Cutting Qty and Actual Issue Qty.</div>' : '';
+  w.innerHTML = `
+    <style>
+      .fin-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+      .fin-bar input,.fin-bar select{height:36px;padding:0 10px;border:1.5px solid #e2e8f0;border-radius:8px;font-size:13px;font-family:inherit;outline:none;background:#fff}
+      .fin-bar input:focus,.fin-bar select:focus{border-color:#93c5fd}
+      .fin-chip{font-size:12px;font-weight:600;color:#475569;background:#f1f5f9;border-radius:999px;padding:5px 10px;white-space:nowrap}
+      .fin-msg{padding:22px;text-align:center;color:#475569;font-size:14px;background:#fff;border:1px solid #e2e8f0;border-radius:12px}
+      .fin-wrap{overflow:auto;max-height:calc(100vh - 290px);min-height:200px;border:1px solid #e2e8f0;border-radius:12px;background:#fff}
+      .fin-tbl{width:100%;border-collapse:collapse;font-size:12.5px;white-space:nowrap}
+      .fin-tbl th{position:sticky;top:0;z-index:1;background:#f1f5f9;color:#334155;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.3px;padding:9px 10px;text-align:left;border-bottom:1px solid #e2e8f0}
+      .fin-tbl th.fin-ed{background:#dbeafe;color:#1e40af}
+      .fin-tbl td{padding:6px 10px;border-bottom:1px solid #f1f5f9;color:#1e293b;white-space:nowrap}
+      .page .fin-tbl tbody td{white-space:nowrap!important;vertical-align:middle}
+      .fin-tbl tr:hover td{background:#f8fafc}
+      .fin-tbl .num{text-align:right}
+      .fin-tbl th.num{white-space:normal;line-height:1.3;min-width:70px;max-width:105px}
+      .fin-tbl .fin-have{color:#64748b}
+      .fin-in{height:32px;box-sizing:border-box;padding:0 8px;border:1.5px solid #cbd5e1;border-radius:7px;font-size:13px;font-family:inherit;outline:none;background:#fffbeb}
+      .fin-in.n{text-align:right;width:92px}
+      .fin-in:not(.n){width:150px}
+      .fin-in:focus{border-color:#3b82f6;background:#fff;box-shadow:0 0 0 3px rgba(59,130,246,.15)}
+      .fin-in.fin-chg{background:#ecfdf5;border-color:#34d399}
+      .fin-in.fin-bad{background:#fef2f2;border-color:#ef4444}
+    </style>
+    <div class="fin-bar">
+      <input type="text" id="finQ" placeholder="🔍 Search style, PI#, buyer, product…" value="${escapeHtml(_fin.q)}" oninput="_fin.q=this.value;finRenderBody()" style="flex:1 1 260px;min-width:0">
+      <select id="finShow" onchange="_fin.show=this.value;finRenderBody()" title="Show rows where this is empty">
+        <option value="all"${_fin.show === 'all' ? ' selected' : ''}>All rows to fill (${R.length})</option>
+        ${FIN_F.map(([f, l]) => `<option value="${f}"${_fin.show === f ? ' selected' : ''}>${l} empty (${miss(f)})</option>`).join('')}
+      </select>
+      ${_fin.title ? `<span class="fin-chip">${escapeHtml(_fin.title)}</span>` : ''}
+      ${_fin.loading && R.length ? '<span class="fin-chip">⏳ Refreshing…</span>' : ''}
+    </div>
+    ${status || `<div class="fin-wrap"><table class="fin-tbl"><thead><tr>
+      <th>S.NO</th><th>Issue Date</th><th class="fin-ed">PI# NO</th><th>Buyer Name</th><th>Style</th><th>Product Name</th><th>Line Man</th>
+      <th class="fin-ed num">PMS Actual Cutting Qty</th><th class="fin-ed num">Actual Issue Qty</th><th class="num">Received Qty</th><th class="num">Balance Qty</th>
+    </tr></thead><tbody id="finBody"></tbody></table></div>`}
+    <datalist id="finPiList">${_fin.pis.map(p => `<option value="${escapeHtml(p)}"></option>`).join('')}</datalist>
+    <div class="od-foot" style="margin-top:8px">Only rows of the <b>FINAL ISSUE &amp; RECEIVED DEMO</b> tab where <b>PI# NO</b> (C), <b>PMS Actual Cutting Qty</b> (P) or <b>Actual Issue Qty</b> (Q) is still empty are shown. Fill the yellow boxes and press <b>Save to Google Sheet</b> — only those empty cells are written; values already in the sheet are never changed, and other columns and formulas are not touched. A row disappears from this list once all three are filled. ↑ ↓ / Enter move between rows.</div>`;
+  if (!status) finRenderBody();
+  finSaveLabel();
+}
+function finRenderBody() {
+  const b = document.getElementById('finBody'); if (!b) return;
+  const vis = finVisible();
+  if (!vis.length) { b.innerHTML = `<tr><td colspan="11" style="text-align:center;padding:20px;color:#64748b">No rows match.</td></tr>`; return; }
+  const box = (x, i, f) => {
+    if (!finMissing(x, f)) return `<span class="fin-have" title="Already in the sheet — not changed">${escapeHtml(x[f])}</span>`;
+    const e = _fin.edits[finId(x)] || {}, v = e[f] || '', n = f !== 'pi';
+    return `<input class="fin-in${n ? ' n' : ''}${String(v).trim() ? ' fin-chg' : ''}" data-i="${i}" data-f="${f}" value="${escapeHtml(v)}" ${n ? 'inputmode="decimal" placeholder="Qty"' : 'list="finPiList" autocomplete="off" placeholder="PI# NO"'} oninput="finEdit(${i},'${f}',this)" onkeydown="finNav(event,this)">`;
+  };
+  b.innerHTML = vis.map(({ x, i }) => `<tr title="Sheet row ${x.row}">
+    <td>${escapeHtml(x.sno)}</td><td>${escapeHtml(x.date)}</td><td>${box(x, i, 'pi')}</td><td>${escapeHtml(x.buyer)}</td>
+    <td style="font-weight:600">${escapeHtml(x.style)}</td><td>${escapeHtml(x.product)}</td><td>${escapeHtml(x.line)}</td>
+    <td class="num">${box(x, i, 'cut')}</td><td class="num">${box(x, i, 'issue')}</td>
+    <td class="num">${escapeHtml(x.recv)}</td><td class="num">${escapeHtml(x.bal)}</td></tr>`).join('');
+}
+function finEdit(i, f, el) {
+  const x = _fin.rows[i]; if (!x) return;
+  const id = finId(x), e = _fin.edits[id] || (_fin.edits[id] = {});
+  e[f] = el.value;
+  if (!FIN_F.some(([k]) => String(e[k] || '').trim())) delete _fin.edits[id];
+  el.classList.toggle('fin-chg', !!String(el.value).trim()); el.classList.remove('fin-bad');
+  finSaveLabel();
+}
+function finSaveLabel() {
+  const b = document.getElementById('finSaveBtn'), n = finFilledCount();
+  if (b && !b.disabled) b.textContent = n ? `💾 Save to Google Sheet (${n})` : '💾 Save to Google Sheet';
+}
+function finNav(ev, el) {
+  const k = ev.key; if (k !== 'Enter' && k !== 'ArrowDown' && k !== 'ArrowUp') return;
+  if (k !== 'Enter' && el.list && el.value === '') return;   // khaali PI box me ↑↓ = suggestion list
+  ev.preventDefault();
+  const all = [...document.querySelectorAll(`#finBody .fin-in[data-f="${el.dataset.f}"]`)], p = all.indexOf(el);
+  const nx = all[p + (k === 'ArrowUp' ? -1 : 1)]; if (nx) { nx.focus(); nx.select(); }
+}
+async function finSave() {
+  const items = [], bad = [];
+  for (const x of _fin.rows) {
+    const e = _fin.edits[finId(x)]; if (!e) continue;
+    const it = { row: x.row, key: x.key, style: x.style };
+    for (const [f, l] of FIN_F) {
+      const v = String(e[f] || '').trim(); if (!v || !finMissing(x, f)) continue;
+      if (f !== 'pi' && !/^\d*\.?\d+$/.test(v.replace(/,/g, ''))) { bad.push({ x, f, l }); continue; }
+      it[f] = v;
+    }
+    if (FIN_F.some(([f]) => it[f] !== undefined)) items.push(it);
+  }
+  document.querySelectorAll('#finBody .fin-in').forEach(el => {
+    const x = _fin.rows[+el.dataset.i]; el.classList.toggle('fin-bad', bad.some(b => b.x === x && b.f === el.dataset.f));
+  });
+  if (bad.length) { showToast(`${bad[0].l} must be a number (${bad[0].x.style})${bad.length > 1 ? ` · +${bad.length - 1} more` : ''}`, 'error', 5000); return; }
+  if (!items.length) { showToast('Fill at least one yellow box first', 'error'); return; }
+  const cells = items.reduce((n, it) => n + FIN_F.filter(([f]) => it[f] !== undefined).length, 0);
+  if (!confirm(`Save ${cells} value(s) in ${items.length} row(s) to the FINAL ISSUE & RECEIVED DEMO tab?`)) return;
+  const b = document.getElementById('finSaveBtn'); if (b) { b.disabled = true; b.textContent = '⏳ Saving…'; }
+  const r = await api('/api/ratelist/final-issue', 'POST', { items });
+  if (b) b.disabled = false;
+  if (!r || r.error) { finSaveLabel(); alert((r && r.error) || 'Could not save'); return; }
+  items.forEach(it => { delete _fin.edits[it.row + '|' + it.key]; });
+  const sk = r.skipped || [];
+  showToast(`✅ ${r.cells} value(s) saved in ${r.rows} row(s) of the Google Sheet` + (sk.length ? ` · ⚠ ${sk.length} not saved` : ''), sk.length ? 'warning' : 'success', sk.length ? 7000 : 3500);
+  if (sk.length) alert('Not saved:\n\n' + sk.slice(0, 15).map(s => `• ${s.style || 'Row ' + s.row}: ${s.reason}`).join('\n') + (sk.length > 15 ? `\n… +${sk.length - 15} more` : ''));
+  finOpen(true);
 }
 
 // ══════════════════════════════════════════════════════
