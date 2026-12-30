@@ -1309,6 +1309,9 @@ app.get('/api/me', requireAuth, async (req, res) => {
     // Master Rate List me kaam kar sakta hai ya sirf dekh sakta hai
     rows[0].canRateList = req.session.role === 'admin' ||
       RL_EDIT_EMAILS.has((rows[0].email || '').trim().toLowerCase());
+    // Voucher + Final Issue me entry, baaki Master Rate List sirf dekhna (Deepak Pal, 30 Dec 2026)
+    rows[0].rlEntryOnly = req.session.role !== 'admin' &&
+      RL_ENTRY_ONLY_EMAILS.has((rows[0].email || '').trim().toLowerCase());
     // Voucher form me Kariger / Product Name / Line Man list ke ＋ / 🗑 dikhe ya nahi — sirf admin (21 Dec 2026)
     rows[0].canKarList = req.session.role === 'admin';
     // Meca Offline ka tab dikhe ya nahi
@@ -7139,6 +7142,8 @@ function finLayout(v) {
 const finCell = (row, i) => i < 0 ? '' : String((row || [])[i] == null ? '' : row[i]).trim();
 const finKey = (row, C) => ['sno', 'date', 'buyer', 'style'].map(k => kpKey(finCell(row, C[k]))).join('|');
 const FIN_FIELDS = ['pi', 'cut', 'issue'];
+// row list me tab tak jab tak PI# NO ya ACTUAL ISSUE QTY khaali hai; PMS ACTUAL CUTTING QTY optional (sirf wo khaali ho to row nahi dikhti)
+const FIN_NEED = ['pi', 'issue'];
 async function finReadTab(api) {
   const r = await api.spreadsheets.values.get({ spreadsheetId: KP_SHEET_ID, range: `'${KP_FIN_TAB}'!A1:Z`, valueRenderOption: 'FORMATTED_VALUE' });
   const v = r.data.values || [], L = finLayout(v);
@@ -7152,7 +7157,7 @@ function finPending(t) {
   v.slice(hr + 1).forEach((row, i) => {
     if (!finIsData(row, C)) return;
     const pi = finCell(row, C.pi); if (pi) pis.add(pi);
-    if (FIN_FIELDS.every(f => finCell(row, C[f]) !== '')) return;          // poori bhari — nahi dikhani
+    if (FIN_NEED.every(f => finCell(row, C[f]) !== '')) return;            // PI# NO + Issue Qty dono bhare — nahi dikhani
     const g = k => finCell(row, C[k]);
     rows.push({ row: hr + 2 + i, key: finKey(row, C), sno: g('sno'), date: g('date'), pi: g('pi'), buyer: g('buyer'), style: g('style'),
       product: g('product'), line: g('line'), cut: g('cut'), issue: g('issue'), recv: g('recv'), bal: g('bal') });
@@ -8551,6 +8556,20 @@ async function requireRateListEdit(req, res, next) {
   if (await canEditRateList(req)) return next();
   res.status(403).json({ error: 'Admin only' });
 }
+// In logon ko sirf Voucher Data Entry Form + Final Issue & Received me entry; Cost Sheet Print out, Revised, Completed
+// sirf dekhna (Harsh, 30 Dec 2026: Mr. Deepak Pal) — rate list / cost sheet banana, badalna, complete, revise, delete,
+// file upload nahi. Cost Sheet tab nahi.
+const RL_ENTRY_ONLY_EMAILS = new Set(['deo@klmahajan.com']);
+async function requireRateListSheetEdit(req, res, next) {
+  if (req.session.role === 'admin') return next();
+  try {
+    const [rows] = await db.query('SELECT email FROM users WHERE id=? LIMIT 1', [req.session.userId]);
+    const em = (rows[0]?.email || '').trim().toLowerCase();
+    if (RL_EDIT_EMAILS.has(em) && !RL_ENTRY_ONLY_EMAILS.has(em)) return next();
+    if (RL_ENTRY_ONLY_EMAILS.has(em)) return res.status(403).json({ error: 'You can only view rate lists and cost sheets' });
+  } catch (e) { /* neeche 403 */ }
+  res.status(403).json({ error: 'Admin only' });
+}
 // Voucher form ki Kariger / Product Name / Line Man list me naya jodna / hatana (＋ / 🗑) — sirf admin (21 Dec 2026;
 // pehle rate list wale sab, rohit@ ko chhod kar). Baaki rate list wale form bhar sakte hain, list se sirf chun sakte hain.
 async function requireKarListEdit(req, res, next) {
@@ -8647,7 +8666,7 @@ function rlCleanFiles(v) {
 const rlNow = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
 
 // ── Attachment upload — image ya PDF. fms_files me jaati hai, public /f/:id link ──
-app.post('/api/rate-lists/upload-file', requireAuth, requireRateListEdit, async (req, res) => {
+app.post('/api/rate-lists/upload-file', requireAuth, requireRateListSheetEdit, async (req, res) => {
   try {
     const { filename, mimeType, dataBase64 } = req.body || {};
     if (!filename || !dataBase64) return res.status(400).json({ error: 'filename and dataBase64 required' });
@@ -8715,7 +8734,7 @@ app.get('/api/rate-lists/:id', requireAuth, async (req, res) => {
 // ── Naya record — id wapas jaata hai taaki client turant editor khol sake ──
 // Cost sheet / rate list BADALNA sirf admin ka kaam. Dekhna sabke liye khula
 // hai (GET par rok nahi), par likhne wale raaste admin-only.
-app.post('/api/rate-lists', requireAuth, requireRateListEdit, async (req, res) => {
+app.post('/api/rate-lists', requireAuth, requireRateListSheetEdit, async (req, res) => {
   try {
     const b = req.body || {};
     if (!String(b.style || '').trim()) return res.status(400).json({ error: 'Style is required' });
@@ -8737,7 +8756,7 @@ app.post('/api/rate-lists', requireAuth, requireRateListEdit, async (req, res) =
 });
 
 // ── Edit — Completed hone ke baad bhi chalta hai (Completed tab ka Edit button) ──
-app.put('/api/rate-lists/:id', requireAuth, requireRateListEdit, async (req, res) => {
+app.put('/api/rate-lists/:id', requireAuth, requireRateListSheetEdit, async (req, res) => {
   try {
     const [rows] = await db.query('SELECT * FROM rate_lists WHERE id=?', [req.params.id]);
     if (!rows || !rows[0]) return res.status(404).json({ error: 'Rate list not found' });
@@ -8771,7 +8790,7 @@ app.put('/api/rate-lists/:id', requireAuth, requireRateListEdit, async (req, res
 // ── Delete — sirf admin, ya jisne khud banayi thi ──
 // Attachment (image/PDF) fms_files me padi rehti hain; unhe chhedte nahi,
 // kyunki wo wapas nahi aayengi aur kisi aur jagah bhi lagi ho sakti hain.
-app.delete('/api/rate-lists/:id', requireAuth, requireRateListEdit, async (req, res) => {
+app.delete('/api/rate-lists/:id', requireAuth, requireRateListSheetEdit, async (req, res) => {
   try {
     const [rows] = await db.query('SELECT * FROM rate_lists WHERE id=?', [req.params.id]);
     if (!rows || !rows[0]) return res.status(404).json({ error: 'Sheet not found' });
@@ -8785,7 +8804,7 @@ app.delete('/api/rate-lists/:id', requireAuth, requireRateListEdit, async (req, 
 });
 
 // ── Complete / wapas Pending ──
-app.post('/api/rate-lists/:id/status', requireAuth, requireRateListEdit, async (req, res) => {
+app.post('/api/rate-lists/:id/status', requireAuth, requireRateListSheetEdit, async (req, res) => {
   try {
     const want = String((req.body || {}).status || '').trim();
     if (want !== 'pending' && want !== 'completed') return res.status(400).json({ error: 'status must be pending or completed' });
@@ -8801,7 +8820,7 @@ app.post('/api/rate-lists/:id/status', requireAuth, requireRateListEdit, async (
 // ── Revise — Completed sheet ki nayi copy, aaj ki date par (Harsh, 27 Oct 2026) ──
 // Purani sheet bilkul waisi hi rehti hai. Copy Completed me aati hai, upar "Revised"
 // likha hota hai, aur Revised tab me bhi dikhti hai. Naye rate copy ko Edit karke.
-app.post('/api/rate-lists/:id/revise', requireAuth, requireRateListEdit, async (req, res) => {
+app.post('/api/rate-lists/:id/revise', requireAuth, requireRateListSheetEdit, async (req, res) => {
   try {
     const [rows] = await db.query('SELECT * FROM rate_lists WHERE id=?', [req.params.id]);
     if (!rows || !rows[0]) return res.status(404).json({ error: 'Sheet not found' });

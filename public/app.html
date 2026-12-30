@@ -2232,8 +2232,8 @@ tbody tr:last-child td{border-bottom:none;}
 
     <div style="display:flex;gap:8px;margin-bottom:16px">
       <div class="tab-group">
-        <div class="tab active" id="rlTabGs" data-rl-edit onclick="rlTab('gs',this)">📤 Voucher Data Entry Form</div>
-        <div class="tab" id="rlTabFin" data-rl-edit onclick="rlTab('fin',this)">📦 Final Issue &amp; Received</div>
+        <div class="tab active" id="rlTabGs" data-rl-entry onclick="rlTab('gs',this)">📤 Voucher Data Entry Form</div>
+        <div class="tab" id="rlTabFin" data-rl-entry onclick="rlTab('fin',this)">📦 Final Issue &amp; Received</div>
         <div class="tab" id="rlTabForm" onclick="rlTab('form',this)">📝 Cost Sheet Print out</div>
         <div class="tab" id="rlTabCost" onclick="rlTab('cost',this)">🧾 Cost Sheet</div>
         <div class="tab" id="rlTabRevised" onclick="rlTab('revised',this)">🔄 Revised</div>
@@ -7356,16 +7356,22 @@ function rlNew() {
   _rlCur = _rlKeep[kind];
   rlTab(kind === 'cost' ? 'cost' : 'form');
 }
-function openRateList() { rlApplyPrintAccess(); rlApplyEditAccess(); rlTab(_rlView || (rlCanEdit() ? 'gs' : 'form')); }
+function openRateList() { rlApplyPrintAccess(); rlApplyEditAccess(); rlTab(_rlView || (rlCanEntry() ? 'gs' : 'form')); }
 
+// Voucher Data Entry Form + Final Issue & Received me entry: admin + rate list wale (qc, deo, rohit)
+function rlCanEntry() {
+  return typeof ME !== 'undefined' && !!ME && (ME.role === 'admin' || !!ME.canRateList);
+}
 // Cost Sheet me edit karne ka haq sirf admin ko. Baaki sab dekh sakte hain
 // aur PDF nikaal sakte hain, par badal nahi sakte.
+// rlEntryOnly (Deepak Pal, 30 Dec 2026): Voucher + Final Issue me entry, par Print out / Revised / Completed sirf dekhna
 function rlCanEdit() {
-  return typeof ME !== 'undefined' && !!ME && (ME.role === 'admin' || !!ME.canRateList);
+  return rlCanEntry() && !ME.rlEntryOnly;
 }
 // Edit ke saare buttons/fields ko chhupana ya readonly karna
 function rlApplyEditAccess() {
   const can = rlCanEdit();
+  document.querySelectorAll('[data-rl-entry]').forEach(el => { el.style.display = rlCanEntry() ? '' : 'none'; });
   // toolbar ke wo buttons jo data badalte hain (PDF chhod kar)
   ['rlNewBtn'].forEach(id => { const el = document.getElementById(id); if (el) el.style.display = can ? '' : 'none'; });
   document.querySelectorAll('[data-rl-edit]').forEach(el => { el.style.display = can ? '' : 'none'; });
@@ -7412,20 +7418,25 @@ function canSeeRlPrint() {
 function rlTwoTabs() {
   return typeof ME !== 'undefined' && !!ME && ME.role !== 'admin' && !!ME.canRateList;
 }
+// rlEntryOnly wale (Deepak Pal) ko Revised + Completed bhi (sirf dekhne ke liye); Cost Sheet tab unhe bhi nahi
+function rlTabAllowed(which) {
+  if (!rlTwoTabs()) return true;
+  if (which === 'gs' || which === 'fin' || which === 'form') return true;
+  return !!ME.rlEntryOnly && (which === 'revised' || which === 'completed');
+}
 function rlApplyPrintAccess() {
   const tab = document.getElementById('rlTabForm');
   if (tab) tab.style.display = canSeeRlPrint() ? '' : 'none';
-  const two = rlTwoTabs();
-  ['rlTabCost', 'rlTabRevised', 'rlTabDone'].forEach(id => {
-    const t = document.getElementById(id); if (t) t.style.display = two ? 'none' : '';
+  [['rlTabCost', 'cost'], ['rlTabRevised', 'revised'], ['rlTabDone', 'completed']].forEach(([id, w]) => {
+    const t = document.getElementById(id); if (t) t.style.display = rlTabAllowed(w) ? '' : 'none';
   });
 }
 
 function rlTab(which, el) {
-  if (rlTwoTabs() && which !== 'gs' && which !== 'fin' && which !== 'form') { which = 'form'; el = null; }
+  if (!rlTabAllowed(which)) { which = 'form'; el = null; }
   // Jinke paas print out tab ka access nahi, unhe Cost Sheet par bhej do
   if (which === 'form' && !canSeeRlPrint()) which = 'cost';
-  if ((which === 'gs' || which === 'fin') && !rlCanEdit()) which = 'cost';
+  if ((which === 'gs' || which === 'fin') && !rlCanEntry()) which = 'cost';
   if (_rlCur) _rlKeep[_rlCur.kind] = _rlCur;      // jo khula tha wo sambhal lo
   _rlView = which;
   document.querySelectorAll('#page-ratelist .tab-group .tab').forEach(t => t.classList.remove('active'));
@@ -8352,6 +8363,8 @@ async function rlOpen(id) {
   let r = (_rlCache || []).find(x => String(x.id) === String(id));
   if (!r) r = await api('/api/rate-lists/' + id);
   if (!r || r.error) return showToast((r && r.error) || 'Could not open this sheet', 'error');
+  // Cost Sheet tab jinko nahi (Deepak Pal) — Completed / Revised me cost sheet ka View = details popup (sirf dekhna)
+  if (r.kind === 'cost' && !rlTabAllowed('cost')) return rlDetail(id);
   const rec = rlCopy(r);
   _rlKeep[rec.kind] = rec;
   _rlCur = rec;
@@ -21556,9 +21569,10 @@ function gsQtyOverShow(list) {
 
 // ══════════════════════════════════════════════════════
 // 📦 FINAL ISSUE & RECEIVED (Master Rate List, Harsh 29 Dec 2026)
-// Sheet ke "FINAL ISSUE & RECEIVED DEMO" tab ki sirf wo rows jinme C (PI# NO), P (PMS ACTUAL CUTTING QTY) ya
-// Q (ACTUAL ISSUE QTY) khaali hai. Khaali box bharo -> Save: sirf wahi khaane sheet me jaate hain, bhara hua kuch nahi
-// badalta. Poori bhar gayi row list se hat jaati hai.
+// Sheet ke "FINAL ISSUE & RECEIVED DEMO" tab ki sirf wo rows jinme C (PI# NO) ya Q (ACTUAL ISSUE QTY) khaali hai
+// (30 Dec: P PMS ACTUAL CUTTING QTY optional — sirf wo khaali ho to row nahi dikhti; dikhi row me khaali ho to bhar sakte hain).
+// Khaali box bharo -> Save: sirf wahi khaane sheet me jaate hain, bhara hua kuch nahi badalta. PI# NO + Issue Qty
+// dono bhar gaye to row list se hat jaati hai.
 // ══════════════════════════════════════════════════════
 const _fin = { rows: [], pis: [], edits: {}, q: '', show: 'all', loaded: 0, loading: false, err: '', url: '', title: '' };
 const FIN_F = [['pi', 'PI# NO'], ['cut', 'PMS Actual Cutting Qty'], ['issue', 'Actual Issue Qty']];
@@ -21596,7 +21610,7 @@ function finRender() {
   const R = _fin.rows, miss = f => R.filter(x => finMissing(x, f)).length;
   const status = _fin.loading && !R.length ? '<div class="fin-msg">⏳ Loading the FINAL ISSUE &amp; RECEIVED DEMO tab…</div>'
     : _fin.err ? `<div class="fin-msg" style="color:#b91c1c">⚠ ${escapeHtml(_fin.err)}</div>`
-    : _fin.loaded && !R.length ? '<div class="fin-msg">✅ Every row in the FINAL ISSUE &amp; RECEIVED DEMO tab already has PI# NO, PMS Actual Cutting Qty and Actual Issue Qty.</div>' : '';
+    : _fin.loaded && !R.length ? '<div class="fin-msg">✅ Every row in the FINAL ISSUE &amp; RECEIVED DEMO tab already has PI# NO and Actual Issue Qty.</div>' : '';
   w.innerHTML = `
     <style>
       .fin-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
@@ -21635,7 +21649,7 @@ function finRender() {
       <th class="fin-ed num">PMS Actual Cutting Qty</th><th class="fin-ed num">Actual Issue Qty</th><th class="num">Received Qty</th><th class="num">Balance Qty</th>
     </tr></thead><tbody id="finBody"></tbody></table></div>`}
     <datalist id="finPiList">${_fin.pis.map(p => `<option value="${escapeHtml(p)}"></option>`).join('')}</datalist>
-    <div class="od-foot" style="margin-top:8px">Only rows of the <b>FINAL ISSUE &amp; RECEIVED DEMO</b> tab where <b>PI# NO</b> (C), <b>PMS Actual Cutting Qty</b> (P) or <b>Actual Issue Qty</b> (Q) is still empty are shown. Fill the yellow boxes and press <b>Save to Google Sheet</b> — only those empty cells are written; values already in the sheet are never changed, and other columns and formulas are not touched. A row disappears from this list once all three are filled. ↑ ↓ / Enter move between rows.</div>`;
+    <div class="od-foot" style="margin-top:8px">Only rows of the <b>FINAL ISSUE &amp; RECEIVED DEMO</b> tab where <b>PI# NO</b> (C) or <b>Actual Issue Qty</b> (Q) is still empty are shown. <b>PMS Actual Cutting Qty</b> (P) is optional — fill it if you have it, or leave it empty. Fill the yellow boxes and press <b>Save to Google Sheet</b> — only those empty cells are written; values already in the sheet are never changed, and other columns and formulas are not touched. A row disappears from this list once PI# NO and Actual Issue Qty are both filled. ↑ ↓ / Enter move between rows.</div>`;
   if (!status) finRenderBody();
   finSaveLabel();
 }
@@ -21646,7 +21660,7 @@ function finRenderBody() {
   const box = (x, i, f) => {
     if (!finMissing(x, f)) return `<span class="fin-have" title="Already in the sheet — not changed">${escapeHtml(x[f])}</span>`;
     const e = _fin.edits[finId(x)] || {}, v = e[f] || '', n = f !== 'pi';
-    return `<input class="fin-in${n ? ' n' : ''}${String(v).trim() ? ' fin-chg' : ''}" data-i="${i}" data-f="${f}" value="${escapeHtml(v)}" ${n ? 'inputmode="decimal" placeholder="Qty"' : 'list="finPiList" autocomplete="off" placeholder="PI# NO"'} oninput="finEdit(${i},'${f}',this)" onkeydown="finNav(event,this)">`;
+    return `<input class="fin-in${n ? ' n' : ''}${String(v).trim() ? ' fin-chg' : ''}" data-i="${i}" data-f="${f}" value="${escapeHtml(v)}" ${n ? `inputmode="decimal" placeholder="${f === 'cut' ? 'Optional' : 'Qty'}"` : 'list="finPiList" autocomplete="off" placeholder="PI# NO"'} oninput="finEdit(${i},'${f}',this)" onkeydown="finNav(event,this)">`;
   };
   b.innerHTML = vis.map(({ x, i }) => `<tr title="Sheet row ${x.row}">
     <td>${escapeHtml(x.sno)}</td><td>${escapeHtml(x.date)}</td><td>${box(x, i, 'pi')}</td><td>${escapeHtml(x.buyer)}</td>
